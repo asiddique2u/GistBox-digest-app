@@ -10,7 +10,8 @@ from ..agent.digest_models import DigestDetailLevel, DigestOutput
 from .content_digest import generate_digest_for_content
 from .request_context import DigestRequestContext
 
-MAX_PDF_BYTES = 10 * 1024 * 1024
+MAX_PDF_SIZE_MB = 100
+MAX_PDF_BYTES = MAX_PDF_SIZE_MB * 1024 * 1024
 MAX_PDF_PAGES = 20
 MAX_REQUEST_BODY_BYTES = MAX_PDF_BYTES + 64 * 1024
 UPLOAD_CHUNK_BYTES = 64 * 1024
@@ -60,7 +61,9 @@ def _copy_pdf(source: BinaryIO, destination: Path) -> None:
         while chunk := source.read(UPLOAD_CHUNK_BYTES):
             size += len(chunk)
             if size > MAX_PDF_BYTES:
-                raise PDFTooLargeError("The PDF exceeds the 10 MB limit.")
+                raise PDFTooLargeError(
+                    f"The PDF exceeds the {MAX_PDF_SIZE_MB} MB limit."
+                )
             if len(header) < 1024:
                 header.extend(chunk[: 1024 - len(header)])
             target.write(chunk)

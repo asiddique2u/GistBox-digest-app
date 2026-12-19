@@ -11,6 +11,7 @@ from main import app
 from backend.app.agent.digest_models import DigestOutput
 from app.services.pdf_digest import (
     MAX_PDF_BYTES,
+    MAX_REQUEST_BODY_BYTES,
     PDFPageLimitError,
     PDFProcessingError,
     PDFTooLargeError,
@@ -36,6 +37,13 @@ def make_pdf(page_count: int = 1, text: str | None = None) -> bytes:
 
 
 class PDFDigestTests(unittest.TestCase):
+    def test_accepts_pdf_files_over_the_previous_10_mb_limit(self) -> None:
+        source = io.BytesIO(b"%PDF-" + (b"x" * (10 * 1024 * 1024)))
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / "large.pdf"
+            _copy_pdf(source, destination)
+            self.assertEqual(destination.stat().st_size, 10 * 1024 * 1024 + 5)
+
     def test_extracts_selectable_text_and_metadata_title(self) -> None:
         text = (
             "This is selectable text from a PDF page, with enough characters "
@@ -80,6 +88,19 @@ class PDFDigestTests(unittest.TestCase):
             destination = Path(directory) / "large.pdf"
             with self.assertRaises(PDFTooLargeError):
                 _copy_pdf(source, destination)
+
+    def test_pdf_endpoint_uses_increased_request_body_limit(self) -> None:
+        response = client.post(
+            "/digest/pdf",
+            content=b"",
+            headers={"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
+        )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(
+            response.json()["detail"],
+            "The upload exceeds the 100 MB file limit.",
+        )
 
     def test_rejects_files_without_pdf_signature(self) -> None:
         with TemporaryDirectory() as directory:
