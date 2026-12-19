@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gistbox_mobile/data/gistbox_api.dart';
@@ -72,6 +73,31 @@ void main() {
     client.close();
   });
 
+  test('accepts PDFs larger than the previous 10 MB limit', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'filename': 'large.pdf',
+          'detail_level': 'detailed',
+          'title': 'Large PDF',
+          'summary': '- Concepts',
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    final api = GistBoxApi(baseUrl: 'https://api.example.test', client: client);
+
+    final result = await api.digestPdf(
+      fileName: 'large.pdf',
+      bytes: Uint8List(10 * 1024 * 1024 + 1),
+      detailLevel: DigestDetailLevel.detailed,
+    );
+
+    expect(result.filename, 'large.pdf');
+    client.close();
+  });
+
   test('rejects PDFs larger than the backend limit', () async {
     final client = MockClient((_) async => http.Response('{}', 200));
     final api = GistBoxApi(baseUrl: 'https://api.example.test', client: client);
@@ -79,14 +105,14 @@ void main() {
     await expectLater(
       api.digestPdf(
         fileName: 'large.pdf',
-        bytes: List.filled(10 * 1024 * 1024 + 1, 0),
+        bytes: Uint8List(maxPdfBytes + 1),
         detailLevel: DigestDetailLevel.detailed,
       ),
       throwsA(
         isA<DigestApiException>().having(
           (error) => error.message,
           'message',
-          'Choose a PDF smaller than 10 MB.',
+          'Choose a PDF no larger than 100 MB.',
         ),
       ),
     );

@@ -26,7 +26,6 @@ class DigestHomeScreen extends StatefulWidget {
 }
 
 class _DigestHomeScreenState extends State<DigestHomeScreen> {
-  static const _maxPdfBytes = 10 * 1024 * 1024;
   final _formKey = GlobalKey<FormState>();
   final _urlController = TextEditingController();
   _SourceMode _sourceMode = _SourceMode.link;
@@ -62,13 +61,17 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
         setState(() => _errorMessage = 'The selected PDF could not be read.');
         return;
       }
-      if (fileSize > _maxPdfBytes) {
-        setState(() => _errorMessage = 'Choose a PDF smaller than 10 MB.');
+      if (fileSize > maxPdfBytes) {
+        setState(
+          () => _errorMessage = 'Choose a PDF no larger than $maxPdfSizeMb MB.',
+        );
         return;
       }
       final bytes = await file.readAsBytes();
-      if (bytes.length > _maxPdfBytes) {
-        setState(() => _errorMessage = 'Choose a PDF smaller than 10 MB.');
+      if (bytes.length > maxPdfBytes) {
+        setState(
+          () => _errorMessage = 'Choose a PDF no larger than $maxPdfSizeMb MB.',
+        );
         return;
       }
       if (bytes.isEmpty) {
@@ -367,9 +370,9 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
         ),
       ],
       const SizedBox(height: 6),
-      const Text(
-        'PDF only · Up to 10 MB',
-        style: TextStyle(color: Color(0xFF748078), fontSize: 13),
+      Text(
+        'PDF only · Up to $maxPdfSizeMb MB',
+        style: const TextStyle(color: Color(0xFF748078), fontSize: 13),
       ),
     ],
   );

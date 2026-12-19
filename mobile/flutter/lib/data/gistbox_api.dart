@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:gistbox_mobile/models/digest_record.dart';
 import 'package:http/http.dart' as http;
 
+const maxPdfSizeMb = 100;
+const maxPdfBytes = maxPdfSizeMb * 1024 * 1024;
+
 abstract interface class DigestRepository {
   Future<DigestRecord> digestUrl({
     required String url,
@@ -28,8 +31,6 @@ class DigestApiException implements Exception {
 }
 
 class GistBoxApi implements DigestRepository {
-  static const _maxPdfBytes = 10 * 1024 * 1024;
-
   GistBoxApi({
     required String baseUrl,
     required http.Client client,
@@ -75,8 +76,8 @@ class GistBoxApi implements DigestRepository {
     if (bytes.isEmpty) {
       throw const DigestApiException('The selected PDF is empty.');
     }
-    if (bytes.length > _maxPdfBytes) {
-      throw const DigestApiException('Choose a PDF smaller than 10 MB.');
+    if (bytes.length > maxPdfBytes) {
+      throw DigestApiException('Choose a PDF no larger than $maxPdfSizeMb MB.');
     }
 
     final request = http.MultipartRequest('POST', _endpoint('/digest/pdf'))
