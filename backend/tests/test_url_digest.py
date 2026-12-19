@@ -1,5 +1,9 @@
+import json
+import os
+import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import MagicMock, call, patch
 
 from fastapi.testclient import TestClient
 
@@ -13,6 +17,8 @@ from app.services.url_digest import (
     _extract_web_content,
     _validate_public_url,
     process_digest_request,
+    select_relevant_links,
+    fetch_page_and_all_relevant_links,
 )
 
 
@@ -20,6 +26,114 @@ client = TestClient(app)
 
 
 class URLDigestTests(unittest.TestCase):
+    def test_page_and_selected_links_use_validated_download_path(self) -> None:
+        page_url = "https://example.com/"
+        story_url = "https://example.com/news/story"
+        with (
+            patch(
+                "app.services.url_digest._download_html",
+                side_effect=["page html", "story html"],
+            ) as download_html,
+            patch(
+                "app.services.url_digest.extract_website_contents",
+                side_effect=["page content", "story content"],
+            ),
+            patch(
+                "app.services.url_digest.select_relevant_links",
+                return_value={
+                    "links": [{"type": "news", "url": story_url}],
+                },
+            ),
+        ):
+            result = fetch_page_and_all_relevant_links(page_url)
+
+        self.assertIn("page content", result)
+        self.assertIn("story content", result)
+        self.assertEqual(
+            download_html.call_args_list,
+            [call(page_url), call(story_url)],
+        )
+
+    def test_select_relevant_links_loads_key_from_dotenv_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dotenv_path = Path(temp_dir) / ".env"
+            dotenv_path.write_text("GEMINI_API_KEY=test-key\n", encoding="utf-8")
+            completion = MagicMock()
+            completion.choices[0].message.content = '{"links": []}'
+
+            with (
+                patch.dict(os.environ, {"GEMINI_API_KEY": ""}),
+                patch("app.services.url_digest.DOTENV_PATH", dotenv_path),
+                patch(
+                    "app.services.url_digest._download_html",
+                    return_value="<html></html>",
+                ),
+                patch(
+                    "app.services.url_digest.get_links_user_prompt",
+                    return_value="Links from page",
+                ),
+                patch("app.services.url_digest.OpenAI") as openai_class,
+            ):
+                openai_class.return_value.chat.completions.create.return_value = (
+                    completion
+                )
+                result = select_relevant_links("https://example.com")
+
+        self.assertEqual(result, {"links": []})
+        self.assertEqual(
+            openai_class.call_args.kwargs["api_key"],
+            "test-key",
+        )
+
+    def test_select_relevant_links_rejects_private_urls_from_model(self) -> None:
+        completion = MagicMock()
+        completion.choices[0].message.content = json.dumps(
+            {"links": [{"type": "story", "url": "http://127.0.0.1/admin"}]}
+        )
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch("app.services.url_digest.load_dotenv"),
+            patch("app.services.url_digest._download_html", return_value="<html/>"),
+            patch(
+                "app.services.url_digest.get_links_user_prompt",
+                return_value="Links from page",
+            ),
+            patch("app.services.url_digest.OpenAI") as openai_class,
+        ):
+            openai_class.return_value.chat.completions.create.return_value = (
+                completion
+            )
+            with self.assertRaises(UnsafeURL):
+                select_relevant_links("https://example.com")
+
+    def test_select_relevant_links_caps_pages_to_fetch(self) -> None:
+        selected = [
+            {"type": "story", "url": f"https://example.com/story/{index}"}
+            for index in range(12)
+        ]
+        completion = MagicMock()
+        completion.choices[0].message.content = json.dumps({"links": selected})
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch("app.services.url_digest.load_dotenv"),
+            patch("app.services.url_digest._download_html", return_value="<html/>"),
+            patch(
+                "app.services.url_digest.get_links_user_prompt",
+                return_value="Links from page",
+            ),
+            patch(
+                "app.services.url_digest._validate_public_url",
+                return_value=("example.com", 443),
+            ),
+            patch("app.services.url_digest.OpenAI") as openai_class,
+        ):
+            openai_class.return_value.chat.completions.create.return_value = (
+                completion
+            )
+            result = select_relevant_links("https://example.com")
+
+        self.assertEqual(len(result["links"]), 8)
+
     def test_digest_request_context_collects_source_data(self) -> None:
         context = DigestRequestContext(
             url="https://example.com/article",
@@ -239,6 +353,9 @@ class URLDigestTests(unittest.TestCase):
         with patch(
             "app.services.url_digest._download_html",
             return_value=html,
+        ), patch(
+            "app.services.url_digest.select_relevant_links",
+            return_value={"links": []},
         ):
             content = _extract_web_content("https://example.com/article")
 

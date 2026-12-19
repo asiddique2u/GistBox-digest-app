@@ -101,6 +101,25 @@ class DigestAgentTests(unittest.TestCase):
         self.assertIn("do not shorten the digest to fit a target length", prompt)
         self.assertNotIn("word count", prompt.lower())
 
+    def test_news_page_prompt_returns_top_stories_without_a_digest(self) -> None:
+        self.assertIn("do not create a digest", digest_providers.PROMPT.lower())
+        self.assertIn(
+            "Return only grouped lists of top news stories",
+            digest_providers.PROMPT,
+        )
+        self.assertIn(
+            "Do not add an introduction, overall summary",
+            digest_providers.PROMPT,
+        )
+        user_prompt = digest_providers._user_prompt(
+            "News", "Multiple stories by category.", "article", "detailed"
+        )
+        self.assertIn(
+            "Create the output specified in the system instructions",
+            user_prompt,
+        )
+        self.assertNotIn("Create a digest for", user_prompt)
+
     def test_video_prompt_starts_with_overview_before_detail_bullets(self) -> None:
         self.assertIn(
             "begin the summary with a brief overview paragraph",
