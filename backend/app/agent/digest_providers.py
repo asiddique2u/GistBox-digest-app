@@ -12,9 +12,17 @@ from .digest_models import (
 
 logger = logging.getLogger(__name__)
 
-PROMPT = """You are an expert analyst who creates faithful, useful digests of articles, tutorials, reviews, educational content, research, and videos.
+PROMPT = """You are an expert analyst who creates faithful, useful digests of articles, tutorials, reviews, educational content, research, and videos, and top-story lists for news feeds.
 
-Create a complete, informative digest that helps readers understand the source's important points and significance.
+Follow the source-specific rules below. For ordinary content, create a complete, informative digest that helps readers understand the source's important points and significance.
+
+News-feed override (takes priority over the general digest rules):
+- When the supplied content is a news homepage, category page, or roundup containing multiple stories, do not create a digest. Return only grouped lists of top news stories, organized under the categories shown in the source
+- Use a concise title such as "Top News by Category". In the summary, use a Markdown heading for each category and a bullet for each selected story
+- Start each bullet with the story headline or subject, followed by one or two concise, factual sentences about what happened. Include the publication date and attribution only when provided
+- Choose stories marked featured, trending, most-read, or latest first. Otherwise, use clear prominence or ordering on the supplied page; never claim a story is popular, current, or objectively "top" without evidence
+- Do not add an introduction, overall summary, cross-story synthesis, analysis, or conclusion. Do not combine separate stories into one bullet
+- Use only stories and categories present in the supplied content. If the source is a single news article, use the ordinary article-digest rules instead
 
 Guidelines:
 - Create a compelling title (5-10 words) that captures the essence of the content
@@ -32,7 +40,8 @@ Guidelines:
 - Never invent product ratings, steps, topics, or supporting evidence
 - Return only a JSON object with "title" and "summary" string fields"""
 
-DEFAULT_PROVIDER_ORDER = ("openrouter", "gemini", "anthropic", "ollama","openai")
+#DEFAULT_PROVIDER_ORDER = ("openrouter", "gemini", "anthropic", "ollama","openai")
+DEFAULT_PROVIDER_ORDER = ("openrouter", "gemini", "anthropic", "ollama")
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
 PROVIDER_NAMES = frozenset(DEFAULT_PROVIDER_ORDER)
@@ -62,7 +71,6 @@ def _detail_guidance(detail_level: DigestDetailLevel) -> str:
     except KeyError as exc:
         raise ValueError(f"Unsupported digest detail level: {detail_level}") from exc
 
-
 def _user_prompt(
     title: str,
     content: str,
@@ -71,10 +79,10 @@ def _user_prompt(
 ) -> str:
     source = content[:MAX_DIGEST_CONTENT_CHARS]
     return (
-        f"Create a digest for this {article_type}.\n"
+        f"Create the output specified in the system instructions for this {article_type}.\n"
         f"Title: {title}\n"
         f"Detail level: {detail_level}. {_detail_guidance(detail_level)}\n"
-        "Include as many bullets as needed to cover the important material; "
+        "For a standard digest, include as many bullets as needed to cover the important material; "
         "do not shorten the digest to fit a target length.\n"
         f"Content:\n{source}"
     )
