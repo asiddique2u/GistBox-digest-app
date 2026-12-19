@@ -10,6 +10,7 @@ from app.agent.digest_models import DigestDetailLevel
 from app.schemas.digest import DigestRequest, DigestResponse
 from app.services.content_digest import DigestGenerationError
 from app.services.pdf_digest import (
+    MAX_PDF_SIZE_MB,
     MAX_REQUEST_BODY_BYTES,
     OCRProcessingError,
     OCRUnavailableError,
@@ -127,7 +128,7 @@ async def create_pdf_digest(
         if request_size > MAX_REQUEST_BODY_BYTES:
             raise HTTPException(
                 status_code=413,
-                detail="The upload exceeds the 10 MB file limit.",
+                detail=f"The upload exceeds the {MAX_PDF_SIZE_MB} MB file limit.",
             )
 
     form = await request.form(max_files=1, max_fields=1)

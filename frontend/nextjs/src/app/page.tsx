@@ -28,7 +28,8 @@ type DigestResponse = {
 
 type SourceMode = "url" | "pdf";
 
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_SIZE_MB = 100;
+const MAX_PDF_BYTES = MAX_PDF_SIZE_MB * 1024 * 1024;
 
 const DETAIL_OPTIONS: {
   value: DetailLevel;
@@ -132,7 +133,7 @@ export default function Home() {
         return;
       }
       if (pdfFile.size > MAX_PDF_BYTES) {
-        setError("The PDF exceeds the 10 MB limit.");
+        setError(`The PDF exceeds the ${MAX_PDF_SIZE_MB} MB limit.`);
         return;
       }
 
@@ -373,7 +374,9 @@ export default function Home() {
                     if (selectedFile && selectedFile.size > MAX_PDF_BYTES) {
                       event.currentTarget.value = "";
                       setPdfFile(null);
-                      setError("The PDF exceeds the 10 MB limit.");
+                      setError(
+                        `The PDF exceeds the ${MAX_PDF_SIZE_MB} MB limit.`,
+                      );
                       return;
                     }
                     setPdfFile(selectedFile);
@@ -399,7 +402,8 @@ export default function Home() {
           ) : (
             <p className="field-hint" id="pdf-hint">
               <span className="hint-dot" />
-              PDF up to 10 MB and 20 pages; scanned pages use OCR
+              PDF up to {MAX_PDF_SIZE_MB} MB and 20 pages; scanned pages use
+              OCR
             </p>
           )}
 

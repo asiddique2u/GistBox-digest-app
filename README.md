@@ -10,7 +10,7 @@ summary when needed.
 ## Features
 
 - Digest public article URLs and YouTube videos with transcripts.
-- Upload PDFs up to 10 MB and 20 pages, including scanned PDFs processed with
+- Upload PDFs up to 100 MB and 20 pages, including scanned PDFs processed with
   Tesseract OCR.
 - Choose `short`, `medium`, or `detailed` coverage without a generated
   word-count cap.
@@ -151,7 +151,7 @@ up to 2 MB; unsupported content types are rejected.
 Upload a PDF as `multipart/form-data` with the fields `file` and optional
 `detail_level` (`short`, `medium`, or `detailed`). Selectable text is extracted
 directly; pages without usable embedded text are processed with Tesseract OCR.
-Uploads are limited to 10 MB and 20 pages. The response includes the uploaded
+Uploads are limited to 100 MB and 20 pages. The response includes the uploaded
 filename, detail level, title, and summary. For example:
 
 ```shell
