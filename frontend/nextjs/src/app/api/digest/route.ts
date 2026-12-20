@@ -8,11 +8,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isDigestRequest(
   value: unknown,
-): value is { url: string; detail_level: DetailLevel } {
+): value is { url?: string; urls?: string[]; detail_level: DetailLevel } {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const hasUrl =
+    typeof value.url === "string" && value.url.trim().length > 0;
+  const hasUrls =
+    Array.isArray(value.urls) &&
+    value.urls.length > 0 &&
+    value.urls.length <= 10 &&
+    value.urls.every(
+      (url) => typeof url === "string" && url.trim().length > 0,
+    );
   return (
     isRecord(value) &&
-    typeof value.url === "string" &&
-    value.url.trim().length > 0 &&
+    hasUrl !== hasUrls &&
     (value.detail_level === "short" ||
       value.detail_level === "medium" ||
       value.detail_level === "detailed")
@@ -32,7 +44,10 @@ export async function POST(request: Request) {
 
   if (!isDigestRequest(payload)) {
     return NextResponse.json(
-      { detail: "Provide a URL and a valid digest detail level." },
+      {
+        detail:
+          "Provide one URL or a list of up to 10 URLs and a valid digest detail level.",
+      },
       { status: 400 },
     );
   }

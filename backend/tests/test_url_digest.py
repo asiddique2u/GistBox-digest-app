@@ -11,9 +11,13 @@ from main import app
 from backend.app.agent.digest_models import DigestOutput
 from app.extraction.youtube import TranscriptFetchError
 from app.services.request_context import DigestRequestContext
+from app.extraction.website import NoReadableContentError
 from app.services.url_digest import (
+    ContentExtractionError,
+    ContentTooLarge,
     ExtractedContent,
     UnsafeURL,
+    UnsupportedContentType,
     URLFetchError,
     _download_html,
     _extract_youtube_content,
@@ -55,6 +59,87 @@ class URLDigestTests(unittest.TestCase):
         self.assertEqual(
             download_html.call_args_list,
             [call(page_url), call(story_url)],
+        )
+
+    def _fetch_with_links(self, downloads: list, contents: list) -> str:
+        links = [
+            {"type": f"news {index}", "url": f"https://example.com/{index}"}
+            for index in range(len(downloads) - 1)
+        ]
+        with (
+            patch("app.services.url_digest._download_html", side_effect=downloads),
+            patch(
+                "app.services.url_digest.extract_website_contents",
+                side_effect=contents,
+            ),
+            patch(
+                "app.services.url_digest.select_relevant_links",
+                return_value={"links": links},
+            ),
+        ):
+            return fetch_page_and_all_relevant_links("https://example.com/")
+
+    def test_failed_followed_page_is_skipped(self) -> None:
+        for error in (
+            URLFetchError("blocked"),
+            ContentTooLarge("too large"),
+            UnsupportedContentType("not HTML"),
+            UnsafeURL("redirected to a private address"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                result = self._fetch_with_links(
+                    ["page html", error, "story html"],
+                    ["page content", "story content"],
+                )
+                self.assertIn("page content", result)
+                self.assertIn("story content", result)
+                self.assertNotIn("news 0", result)
+
+    def test_failed_requested_page_still_fails(self) -> None:
+        with self.assertRaises(URLFetchError):
+            self._fetch_with_links([URLFetchError("blocked")], [])
+
+    def test_unreadable_landing_page_uses_followed_pages(self) -> None:
+        result = self._fetch_with_links(
+            ["page html", "story html"],
+            [NoReadableContentError(), "story content"],
+        )
+        self.assertIn("story content", result)
+
+    def test_no_readable_pages_raises_extraction_error(self) -> None:
+        with self.assertRaises(ContentExtractionError):
+            self._fetch_with_links(
+                ["page html", "story html"],
+                [NoReadableContentError(), NoReadableContentError()],
+            )
+
+    def test_select_relevant_links_skips_unresolvable_host(self) -> None:
+        completion = MagicMock()
+        completion.choices[0].message.content = json.dumps(
+            {
+                "links": [
+                    {"type": "story", "url": "https://gone.example/story"},
+                    {"type": "story", "url": "https://example.com/story"},
+                ]
+            }
+        )
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch("app.services.url_digest.load_dotenv"),
+            patch(
+                "app.services.url_digest._validate_public_url",
+                side_effect=[URLFetchError("no host"), ("example.com", 443)],
+            ),
+            patch("app.services.url_digest.OpenAI") as openai_class,
+        ):
+            openai_class.return_value.chat.completions.create.return_value = (
+                completion
+            )
+            result = select_relevant_links("https://example.com", "<html/>")
+
+        self.assertEqual(
+            [link["url"] for link in result["links"]],
+            ["https://example.com/story"],
         )
 
     def test_select_relevant_links_loads_key_from_dotenv_path(self) -> None:
@@ -175,6 +260,43 @@ class URLDigestTests(unittest.TestCase):
             article_type="article",
             detail_level="medium",
         )
+
+    def test_digest_request_combines_multiple_source_contents(self) -> None:
+        urls = [
+            "https://example.com/first",
+            "https://example.com/second",
+        ]
+        context = DigestRequestContext(
+            url=urls[0],
+            urls=urls,
+            detail_level="short",
+        )
+        contents = [
+            ExtractedContent("First", "First article text.", "article"),
+            ExtractedContent("Second", "Second article text.", "article"),
+        ]
+        digest = DigestOutput(title="Combined", summary="Shared insights.")
+
+        with (
+            patch(
+                "app.services.url_digest._validate_public_url",
+                return_value=("example.com", 443),
+            ),
+            patch(
+                "app.services.url_digest._extract_web_content",
+                side_effect=contents,
+            ),
+            patch("app.services.content_digest.DigestAgent") as agent_class,
+        ):
+            agent_class.return_value.generate_digest.return_value = digest
+            result = process_digest_request(context)
+
+        self.assertEqual(result, digest)
+        self.assertIn("First article text.", context.source_content)
+        self.assertIn("Second article text.", context.source_content)
+        self.assertIn(urls[0], context.source_content)
+        self.assertIn(urls[1], context.source_content)
+        agent_class.return_value.generate_digest.assert_called_once()
 
     def test_digest_request_context_captures_youtube_transcript(self) -> None:
         context = DigestRequestContext(
@@ -297,6 +419,39 @@ class URLDigestTests(unittest.TestCase):
             "detailed",
         )
 
+    def test_post_digest_accepts_multiple_urls_and_returns_all_sources(self) -> None:
+        urls = [
+            "https://example.com/first",
+            "https://example.com/second",
+        ]
+        digest = DigestOutput(title="Combined Digest", summary="Key points.")
+
+        def generate(context: DigestRequestContext) -> DigestOutput:
+            self.assertEqual(context.url, urls[0])
+            self.assertEqual(context.urls, urls)
+            return digest
+
+        with patch("main.process_digest_request", side_effect=generate) as process:
+            response = client.post(
+                "/digest",
+                json={"urls": urls, "detail_level": "medium"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "urls": urls,
+                "detail_level": "medium",
+                "title": "Combined Digest",
+                "summary": "Key points.",
+            },
+        )
+        self.assertEqual(process.call_count, 1)
+        context = process.call_args.args[0]
+        self.assertEqual(context.url, "")
+        self.assertIsNone(context.urls)
+
     def test_post_digest_rejects_unknown_detail_level(self) -> None:
         with patch("main.process_digest_request") as process:
             response = client.post(
@@ -313,6 +468,14 @@ class URLDigestTests(unittest.TestCase):
     def test_post_digest_rejects_non_http_urls(self) -> None:
         with patch("main.process_digest_request") as process:
             response = client.post("/digest", json={"url": "file:///etc/passwd"})
+
+        self.assertEqual(response.status_code, 422)
+        process.assert_not_called()
+
+    def test_post_digest_rejects_more_than_ten_urls(self) -> None:
+        urls = [f"https://example.com/article/{index}" for index in range(11)]
+        with patch("main.process_digest_request") as process:
+            response = client.post("/digest", json={"urls": urls})
 
         self.assertEqual(response.status_code, 422)
         process.assert_not_called()

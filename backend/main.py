@@ -69,7 +69,8 @@ def create_digest(
     request: DigestRequest, background_tasks: BackgroundTasks
 ) -> DigestResponse:
     context = DigestRequestContext(
-        url=str(request.url),
+        url=str(request.url or request.urls[0]),
+        urls=[str(url) for url in request.urls] if request.urls else None,
         detail_level=request.detail_level,
     )
     cleanup_scheduled = False
@@ -91,6 +92,7 @@ def create_digest(
 
         response = DigestResponse(
             url=request.url,
+            urls=request.urls,
             detail_level=request.detail_level,
             title=digest.title,
             summary=digest.summary,
