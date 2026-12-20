@@ -35,6 +35,28 @@ type SourceMode = "url" | "pdf";
 const MAX_PDF_SIZE_MB = 100;
 const MAX_PDF_BYTES = MAX_PDF_SIZE_MB * 1024 * 1024;
 const MAX_URLS = 10;
+const BUSY_RETRY_DELAY_MS = 5_000;
+const SERVICE_BUSY_MESSAGE = "GistBox is busy. Try again in a minute.";
+const SERVICE_BUSY_STATUSES = new Set([429, 502, 503, 504]);
+
+async function fetchWithBusyRetry(
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  try {
+    const response = await fetch(url, init);
+    if (response.status !== 429) {
+      return response;
+    }
+    await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAY_MS));
+    return await fetch(url, init);
+  } catch {
+    // Browsers also hide a busy reply from the PDF service behind this error.
+    throw new Error(
+      "Could not reach GistBox. Check your connection and try again in a minute.",
+    );
+  }
+}
 
 const DETAIL_OPTIONS: {
   value: DetailLevel;
@@ -194,13 +216,17 @@ export default function Home() {
 
     setIsLoading(true);
     try {
-      const response = await fetch(targetUrl, requestInit);
+      const response = await fetchWithBusyRetry(targetUrl, requestInit);
 
       let payload: unknown;
       try {
         payload = await response.json();
       } catch {
-        throw new Error("The digest service returned an unreadable response.");
+        throw new Error(
+          SERVICE_BUSY_STATUSES.has(response.status)
+            ? SERVICE_BUSY_MESSAGE
+            : "The digest service returned an unreadable response.",
+        );
       }
 
       if (!response.ok) {
