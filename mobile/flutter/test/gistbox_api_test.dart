@@ -145,6 +145,79 @@ void main() {
     client.close();
   });
 
+  for (final source in ['link', 'PDF']) {
+    test('retries a $source digest once when the service is busy', () async {
+      var requests = 0;
+      final client = MockClient((_) async {
+        requests++;
+        return requests == 1
+            ? http.Response('Too Many Requests', 429)
+            : http.Response(
+                jsonEncode({
+                  if (source == 'link') 'url': 'https://example.edu/lesson',
+                  if (source == 'PDF') 'filename': 'notes.pdf',
+                  'detail_level': 'short',
+                  'title': 'Lesson notes',
+                  'summary': '- Main idea',
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+      });
+      final api = GistBoxApi(
+        baseUrl: 'https://api.example.test',
+        client: client,
+        busyRetryDelay: Duration.zero,
+      );
+
+      final result = source == 'link'
+          ? await api.digestUrl(
+              url: 'https://example.edu/lesson',
+              detailLevel: DigestDetailLevel.short,
+            )
+          : await api.digestPdf(
+              fileName: 'notes.pdf',
+              bytes: [0x25, 0x50, 0x44, 0x46],
+              detailLevel: DigestDetailLevel.short,
+            );
+
+      expect(result.title, 'Lesson notes');
+      expect(requests, 2);
+      client.close();
+    });
+  }
+
+  for (final (status, expectedRequests) in [(429, 2), (502, 1), (503, 1)]) {
+    test('reports a busy service for a plain-text $status', () async {
+      var requests = 0;
+      final client = MockClient((_) async {
+        requests++;
+        return http.Response('Unavailable', status);
+      });
+      final api = GistBoxApi(
+        baseUrl: 'https://api.example.test',
+        client: client,
+        busyRetryDelay: Duration.zero,
+      );
+
+      await expectLater(
+        api.digestUrl(
+          url: 'https://example.edu/lesson',
+          detailLevel: DigestDetailLevel.short,
+        ),
+        throwsA(
+          isA<DigestApiException>().having(
+            (error) => error.message,
+            'message',
+            serviceBusyMessage,
+          ),
+        ),
+      );
+      expect(requests, expectedRequests);
+      client.close();
+    });
+  }
+
   test('rejects a successful response with ambiguous source fields', () async {
     final client = MockClient(
       (_) async => http.Response(

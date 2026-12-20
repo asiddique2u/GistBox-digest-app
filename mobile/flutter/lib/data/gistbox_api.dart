@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 const maxPdfSizeMb = 100;
 const maxPdfBytes = maxPdfSizeMb * 1024 * 1024;
+const serviceBusyMessage = 'GistBox is busy. Try again in a minute.';
 
 abstract interface class DigestRepository {
   Future<DigestRecord> digestUrl({
@@ -35,12 +36,14 @@ class GistBoxApi implements DigestRepository {
     required String baseUrl,
     required http.Client client,
     this.requestTimeout = const Duration(seconds: 90),
+    this.busyRetryDelay = const Duration(seconds: 5),
   }) : _baseUrl = baseUrl,
        _client = client;
 
   final String _baseUrl;
   final http.Client _client;
   final Duration requestTimeout;
+  final Duration busyRetryDelay;
 
   @override
   Future<DigestRecord> digestUrl({
@@ -80,12 +83,13 @@ class GistBoxApi implements DigestRepository {
       throw DigestApiException('Choose a PDF no larger than $maxPdfSizeMb MB.');
     }
 
-    final request = http.MultipartRequest('POST', _endpoint('/digest/pdf'))
-      ..fields['detail_level'] = detailLevel.wireValue
-      ..files.add(
-        http.MultipartFile.fromBytes('file', bytes, filename: fileName),
-      );
     final response = await _send(() async {
+      // A multipart request can only be sent once, so each attempt needs its own.
+      final request = http.MultipartRequest('POST', _endpoint('/digest/pdf'))
+        ..fields['detail_level'] = detailLevel.wireValue
+        ..files.add(
+          http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+        );
       final streamed = await _client.send(request);
       return http.Response.fromStream(streamed);
     });
@@ -105,6 +109,11 @@ class GistBoxApi implements DigestRepository {
 
   Future<http.Response> _send(Future<http.Response> Function() send) async {
     try {
+      final response = await send().timeout(requestTimeout);
+      if (response.statusCode != HttpStatus.tooManyRequests) {
+        return response;
+      }
+      await Future<void>.delayed(busyRetryDelay);
       return await send().timeout(requestTimeout);
     } on TimeoutException {
       throw const DigestApiException(
@@ -126,6 +135,10 @@ class GistBoxApi implements DigestRepository {
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
+      // The hosting service, not GistBox, sends these replies as plain text.
+      if (const {429, 502, 503, 504}.contains(response.statusCode)) {
+        throw const DigestApiException(serviceBusyMessage);
+      }
       throw const DigestApiException(
         'GistBox returned an unreadable response. Please try again.',
       );
