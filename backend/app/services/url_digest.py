@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -17,11 +18,14 @@ from ..agent.digest_models import DigestDetailLevel, DigestOutput
 from ..extraction.youtube import YouTubeScraper
 from ..extraction.website import (
     MAX_LINK_URL_CHARS,
+    NoReadableContentError,
     extract_website_contents,
     extract_website_links,
 )
 from .content_digest import DigestGenerationError, generate_digest_for_content
 from .request_context import DigestRequestContext
+
+logger = logging.getLogger(__name__)
 
 MAX_REDIRECTS = 5
 MAX_HTML_BYTES = 2 * 1024 * 1024
@@ -274,7 +278,11 @@ def select_relevant_links(
             raise ContentExtractionError(
                 "The page link-selection response contains an invalid URL"
             ) from exc
-        _validate_public_url(selected_url)
+        try:
+            _validate_public_url(selected_url)
+        except URLFetchError:
+            logger.warning("Skipping a selected link whose host did not resolve")
+            continue
         selected_links.append(
             {"type": link["type"][:120], "url": selected_url}
         )
@@ -284,13 +292,33 @@ def select_relevant_links(
 def fetch_page_and_all_relevant_links(url: str, page_html: str | None = None) -> str:
     if page_html is None:
         page_html = _download_html(url)
-    contents = extract_website_contents(page_html)
+    try:
+        contents = extract_website_contents(page_html)
+    except NoReadableContentError:
+        contents = None
     relevant_links = select_relevant_links(url, page_html)
-    result = f"## Landing Page:\n\n{contents}\n## Relevant Links:\n"
+
+    sections = []
     for link in relevant_links["links"]:
-        result += f"\n\n### Link: {link['type']}\n"
-        result += extract_website_contents(_download_html(link["url"]))
-    return result
+        try:
+            link_contents = extract_website_contents(_download_html(link["url"]))
+        except (
+            ContentTooLarge,
+            NoReadableContentError,
+            UnsafeURL,
+            UnsupportedContentType,
+            URLFetchError,
+        ) as exc:
+            logger.warning("Skipping a followed page (%s)", type(exc).__name__)
+            continue
+        sections.append(f"\n\n### Link: {link['type']}\n{link_contents}")
+
+    if contents is None and not sections:
+        raise ContentExtractionError(
+            "No stories or article text could be read from this page"
+        )
+    landing_page = f"## Landing Page:\n\n{contents}\n" if contents else ""
+    return f"{landing_page}## Relevant Links:\n{''.join(sections)}"
 
 
 def _extract_web_content(url: str) -> ExtractedContent:

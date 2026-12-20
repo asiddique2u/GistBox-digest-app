@@ -10,9 +10,14 @@ from fastapi.testclient import TestClient
 from main import app
 from backend.app.agent.digest_models import DigestOutput
 from app.services.request_context import DigestRequestContext
+from app.extraction.website import NoReadableContentError
 from app.services.url_digest import (
+    ContentExtractionError,
+    ContentTooLarge,
     ExtractedContent,
     UnsafeURL,
+    UnsupportedContentType,
+    URLFetchError,
     _download_html,
     _extract_web_content,
     _validate_public_url,
@@ -52,6 +57,87 @@ class URLDigestTests(unittest.TestCase):
         self.assertEqual(
             download_html.call_args_list,
             [call(page_url), call(story_url)],
+        )
+
+    def _fetch_with_links(self, downloads: list, contents: list) -> str:
+        links = [
+            {"type": f"news {index}", "url": f"https://example.com/{index}"}
+            for index in range(len(downloads) - 1)
+        ]
+        with (
+            patch("app.services.url_digest._download_html", side_effect=downloads),
+            patch(
+                "app.services.url_digest.extract_website_contents",
+                side_effect=contents,
+            ),
+            patch(
+                "app.services.url_digest.select_relevant_links",
+                return_value={"links": links},
+            ),
+        ):
+            return fetch_page_and_all_relevant_links("https://example.com/")
+
+    def test_failed_followed_page_is_skipped(self) -> None:
+        for error in (
+            URLFetchError("blocked"),
+            ContentTooLarge("too large"),
+            UnsupportedContentType("not HTML"),
+            UnsafeURL("redirected to a private address"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                result = self._fetch_with_links(
+                    ["page html", error, "story html"],
+                    ["page content", "story content"],
+                )
+                self.assertIn("page content", result)
+                self.assertIn("story content", result)
+                self.assertNotIn("news 0", result)
+
+    def test_failed_requested_page_still_fails(self) -> None:
+        with self.assertRaises(URLFetchError):
+            self._fetch_with_links([URLFetchError("blocked")], [])
+
+    def test_unreadable_landing_page_uses_followed_pages(self) -> None:
+        result = self._fetch_with_links(
+            ["page html", "story html"],
+            [NoReadableContentError(), "story content"],
+        )
+        self.assertIn("story content", result)
+
+    def test_no_readable_pages_raises_extraction_error(self) -> None:
+        with self.assertRaises(ContentExtractionError):
+            self._fetch_with_links(
+                ["page html", "story html"],
+                [NoReadableContentError(), NoReadableContentError()],
+            )
+
+    def test_select_relevant_links_skips_unresolvable_host(self) -> None:
+        completion = MagicMock()
+        completion.choices[0].message.content = json.dumps(
+            {
+                "links": [
+                    {"type": "story", "url": "https://gone.example/story"},
+                    {"type": "story", "url": "https://example.com/story"},
+                ]
+            }
+        )
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch("app.services.url_digest.load_dotenv"),
+            patch(
+                "app.services.url_digest._validate_public_url",
+                side_effect=[URLFetchError("no host"), ("example.com", 443)],
+            ),
+            patch("app.services.url_digest.OpenAI") as openai_class,
+        ):
+            openai_class.return_value.chat.completions.create.return_value = (
+                completion
+            )
+            result = select_relevant_links("https://example.com", "<html/>")
+
+        self.assertEqual(
+            [link["url"] for link in result["links"]],
+            ["https://example.com/story"],
         )
 
     def test_select_relevant_links_loads_key_from_dotenv_path(self) -> None:
