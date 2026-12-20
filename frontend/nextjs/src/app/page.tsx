@@ -24,12 +24,17 @@ type DigestResponse = {
   detail_level: DetailLevel;
   title: string;
   summary: string;
-} & ({ url: string; filename?: never } | { filename: string; url?: never });
+} & (
+  | { url: string; urls?: never; filename?: never }
+  | { urls: string[]; url?: never; filename?: never }
+  | { filename: string; url?: never; urls?: never }
+);
 
 type SourceMode = "url" | "pdf";
 
 const MAX_PDF_SIZE_MB = 100;
 const MAX_PDF_BYTES = MAX_PDF_SIZE_MB * 1024 * 1024;
+const MAX_URLS = 10;
 
 const DETAIL_OPTIONS: {
   value: DetailLevel;
@@ -63,10 +68,16 @@ function isDigestResponse(value: unknown): value is DigestResponse {
   }
 
   const hasUrl = typeof value.url === "string" && value.url.length > 0;
+  const hasUrls =
+    Array.isArray(value.urls) &&
+    value.urls.length > 0 &&
+    value.urls.every(
+      (url) => typeof url === "string" && url.length > 0,
+    );
   const hasFilename =
     typeof value.filename === "string" && value.filename.length > 0;
   return (
-    hasUrl !== hasFilename &&
+    [hasUrl, hasUrls, hasFilename].filter(Boolean).length === 1 &&
     typeof value.title === "string" &&
     typeof value.summary === "string" &&
     (value.detail_level === "short" ||
@@ -106,24 +117,45 @@ export default function Home() {
     let requestInit: RequestInit;
 
     if (sourceMode === "url") {
-      let normalizedUrl: string;
+      const inputUrls = url
+        .split(/\r?\n/)
+        .map((value) => value.trim())
+        .filter(Boolean);
+      if (inputUrls.length > MAX_URLS) {
+        setError(`Enter no more than ${MAX_URLS} links.`);
+        return;
+      }
+
+      let normalizedUrls: string[];
       try {
-        const parsedUrl = new URL(url.trim());
-        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-          throw new Error("Enter a public HTTP or HTTPS link.");
-        }
-        normalizedUrl = parsedUrl.toString();
+        normalizedUrls = inputUrls.map((inputUrl) => {
+          const parsedUrl = new URL(inputUrl);
+          if (
+            parsedUrl.protocol !== "http:" &&
+            parsedUrl.protocol !== "https:"
+          ) {
+            throw new Error("Enter a public HTTP or HTTPS link.");
+          }
+          return parsedUrl.toString();
+        });
       } catch {
         setError(
-          "Enter a valid article or YouTube link beginning with http:// or https://.",
+          "Each line must be a valid article or YouTube link beginning with http:// or https://.",
         );
         return;
       }
+      if (normalizedUrls.length === 0) {
+        setError("Enter at least one article or YouTube link.");
+        return;
+      }
+
       requestInit = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url: normalizedUrl,
+          ...(normalizedUrls.length === 1
+            ? { url: normalizedUrls[0] }
+            : { urls: normalizedUrls }),
           detail_level: detailLevel,
         }),
       };
@@ -313,14 +345,17 @@ export default function Home() {
           {sourceMode === "url" ? (
             <>
               <label className="field-label" htmlFor="source-url">
-                Article or video URL
+                Article or video URLs
               </label>
-              <div className={`url-field ${error ? "url-field-error" : ""}`}>
+              <div
+                className={`url-field url-field-multiline ${error ? "url-field-error" : ""}`}
+              >
                 <Link2 size={19} aria-hidden="true" />
-                <input
-                  autoComplete="url"
+                <textarea
+                  aria-describedby={error ? "form-error" : "url-hint"}
+                  aria-invalid={Boolean(error)}
+                  disabled={isLoading}
                   id="source-url"
-                  inputMode="url"
                   name="url"
                   onChange={(event) => {
                     setUrl(event.target.value);
@@ -328,21 +363,11 @@ export default function Home() {
                       setError(null);
                     }
                   }}
-                  placeholder="https://youtube.com/watch?v=..."
+                  placeholder={"https://example.com/article\nhttps://youtube.com/watch?v=..."}
                   required
-                  type="url"
+                  rows={3}
                   value={url}
-                  aria-describedby={error ? "form-error" : undefined}
-                  aria-invalid={Boolean(error)}
-                  disabled={isLoading}
                 />
-                {url.includes("youtube.com") || url.includes("youtu.be") ? (
-                  <Play
-                    className="url-type-icon"
-                    size={18}
-                    aria-label="Video link"
-                  />
-                ) : null}
               </div>
             </>
           ) : (
@@ -395,9 +420,9 @@ export default function Home() {
               {error}
             </p>
           ) : sourceMode === "url" ? (
-            <p className="field-hint">
+            <p className="field-hint" id="url-hint">
               <span className="hint-dot" />
-              Public articles and videos with transcripts
+              One public link per line, up to {MAX_URLS}; videos need transcripts
             </p>
           ) : (
             <p className="field-hint" id="pdf-hint">
@@ -534,18 +559,21 @@ export default function Home() {
                 <span>{digest.detail_level} detail</span>
               </div>
               <h2 className="digest-title">{digest.title}</h2>
-              {digest.url ? (
-                <a
-                  className="source-link"
-                  href={digest.url}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <Link2 size={15} />
-                  {getHostName(digest.url)}
-                  <ArrowUpRight size={13} />
-                </a>
-              ) : null}
+              {(digest.url ? [digest.url] : (digest.urls ?? [])).map(
+                (sourceUrl) => (
+                  <a
+                    className="source-link"
+                    href={sourceUrl}
+                    key={sourceUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <Link2 size={15} />
+                    {getHostName(sourceUrl)}
+                    <ArrowUpRight size={13} />
+                  </a>
+                ),
+              )}
               {digest.filename ? (
                 <span className="source-link">
                   <FileText size={15} />

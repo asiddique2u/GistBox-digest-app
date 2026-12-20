@@ -173,6 +173,43 @@ class URLDigestTests(unittest.TestCase):
             detail_level="medium",
         )
 
+    def test_digest_request_combines_multiple_source_contents(self) -> None:
+        urls = [
+            "https://example.com/first",
+            "https://example.com/second",
+        ]
+        context = DigestRequestContext(
+            url=urls[0],
+            urls=urls,
+            detail_level="short",
+        )
+        contents = [
+            ExtractedContent("First", "First article text.", "article"),
+            ExtractedContent("Second", "Second article text.", "article"),
+        ]
+        digest = DigestOutput(title="Combined", summary="Shared insights.")
+
+        with (
+            patch(
+                "app.services.url_digest._validate_public_url",
+                return_value=("example.com", 443),
+            ),
+            patch(
+                "app.services.url_digest._extract_web_content",
+                side_effect=contents,
+            ),
+            patch("app.services.content_digest.DigestAgent") as agent_class,
+        ):
+            agent_class.return_value.generate_digest.return_value = digest
+            result = process_digest_request(context)
+
+        self.assertEqual(result, digest)
+        self.assertIn("First article text.", context.source_content)
+        self.assertIn("Second article text.", context.source_content)
+        self.assertIn(urls[0], context.source_content)
+        self.assertIn(urls[1], context.source_content)
+        agent_class.return_value.generate_digest.assert_called_once()
+
     def test_digest_request_context_captures_youtube_transcript(self) -> None:
         context = DigestRequestContext(
             url="https://youtube.com/watch?v=abcdefghijk",
@@ -261,6 +298,39 @@ class URLDigestTests(unittest.TestCase):
             "detailed",
         )
 
+    def test_post_digest_accepts_multiple_urls_and_returns_all_sources(self) -> None:
+        urls = [
+            "https://example.com/first",
+            "https://example.com/second",
+        ]
+        digest = DigestOutput(title="Combined Digest", summary="Key points.")
+
+        def generate(context: DigestRequestContext) -> DigestOutput:
+            self.assertEqual(context.url, urls[0])
+            self.assertEqual(context.urls, urls)
+            return digest
+
+        with patch("main.process_digest_request", side_effect=generate) as process:
+            response = client.post(
+                "/digest",
+                json={"urls": urls, "detail_level": "medium"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "urls": urls,
+                "detail_level": "medium",
+                "title": "Combined Digest",
+                "summary": "Key points.",
+            },
+        )
+        self.assertEqual(process.call_count, 1)
+        context = process.call_args.args[0]
+        self.assertEqual(context.url, "")
+        self.assertIsNone(context.urls)
+
     def test_post_digest_rejects_unknown_detail_level(self) -> None:
         with patch("main.process_digest_request") as process:
             response = client.post(
@@ -277,6 +347,14 @@ class URLDigestTests(unittest.TestCase):
     def test_post_digest_rejects_non_http_urls(self) -> None:
         with patch("main.process_digest_request") as process:
             response = client.post("/digest", json={"url": "file:///etc/passwd"})
+
+        self.assertEqual(response.status_code, 422)
+        process.assert_not_called()
+
+    def test_post_digest_rejects_more_than_ten_urls(self) -> None:
+        urls = [f"https://example.com/article/{index}" for index in range(11)]
+        with patch("main.process_digest_request") as process:
+            response = client.post("/digest", json={"urls": urls})
 
         self.assertEqual(response.status_code, 422)
         process.assert_not_called()

@@ -10,6 +10,7 @@ from ..agent.digest_models import DigestDetailLevel, DigestOutput
 class DigestRequestContext:
     url: str
     detail_level: DigestDetailLevel
+    urls: list[str] | None = None
     source_type: Literal["url", "pdf"] = "url"
     filename: str | None = None
     request_id: UUID | None = field(default_factory=uuid4)
@@ -25,6 +26,7 @@ class DigestRequestContext:
     def clear(self) -> None:
         self.url = ""
         self.detail_level = "detailed"
+        self.urls = None
         self.source_type = "url"
         self.filename = None
         self.request_id = None

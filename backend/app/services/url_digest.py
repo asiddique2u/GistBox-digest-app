@@ -303,11 +303,34 @@ def _extract_web_content(url: str) -> ExtractedContent:
 
 
 def process_digest_request(context: DigestRequestContext) -> DigestOutput:
-    hostname, _ = _validate_public_url(context.url)
-    if hostname in YOUTUBE_HOSTS:
-        content = _extract_youtube_content(context.url, hostname)
+    source_urls = context.urls or [context.url]
+    extracted_contents = []
+    for source_url in source_urls:
+        hostname, _ = _validate_public_url(source_url)
+        if hostname in YOUTUBE_HOSTS:
+            content = _extract_youtube_content(source_url, hostname)
+        else:
+            content = _extract_web_content(source_url)
+        extracted_contents.append((source_url, content))
+
+    if len(extracted_contents) == 1:
+        _, content = extracted_contents[0]
     else:
-        content = _extract_web_content(context.url)
+        content = ExtractedContent(
+            title=f"Digest of {len(extracted_contents)} sources",
+            text="\n\n".join(
+                f"## Source {index}: {source.title}\nURL: {source_url}\n\n{source.text}"
+                for index, (source_url, source) in enumerate(
+                    extracted_contents, start=1
+                )
+            ),
+            article_type=(
+                extracted_contents[0][1].article_type
+                if len({source.article_type for _, source in extracted_contents})
+                == 1
+                else "mixed"
+            ),
+        )
 
     return generate_digest_for_content(
         context=context,

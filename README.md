@@ -89,6 +89,22 @@ Request a digest for a public article or supported YouTube URL:
 }
 ```
 
+You can also provide `urls` with up to 10 public links to create one combined
+digest. For example:
+
+```json
+{
+  "urls": [
+    "https://example.com/article-one",
+    "https://example.com/article-two"
+  ],
+  "detail_level": "detailed"
+}
+```
+
+For a multi-link request, the response includes the source URLs in `urls`;
+single-link requests continue to return `url`.
+
 `detail_level` is optional and defaults to `detailed`. It controls coverage depth;
 there is no generated word-count limit. Digests use Markdown bullets and adapt
 to the source (for example, video summaries start with an overview of what and
