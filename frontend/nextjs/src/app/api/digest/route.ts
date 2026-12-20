@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 
 type DetailLevel = "short" | "medium" | "detailed";
 
+const SERVICE_BUSY_MESSAGE = "GistBox is busy. Try again in a minute.";
+const SERVICE_BUSY_STATUSES = new Set([429, 502, 503, 504]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -86,7 +89,17 @@ export async function POST(request: Request) {
     try {
       upstreamPayload = await upstreamResponse.json();
     } catch (error) {
-      console.error("The digest service returned invalid JSON.", error);
+      console.error(
+        `The digest service returned invalid JSON (HTTP ${upstreamResponse.status}).`,
+        error,
+      );
+      // The hosting service, not GistBox, sends these replies as plain text.
+      if (SERVICE_BUSY_STATUSES.has(upstreamResponse.status)) {
+        return NextResponse.json(
+          { detail: SERVICE_BUSY_MESSAGE },
+          { status: upstreamResponse.status },
+        );
+      }
       return NextResponse.json(
         { detail: "The digest service returned an unreadable response." },
         { status: 502 },
