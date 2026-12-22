@@ -1,12 +1,18 @@
+import json
+import logging
 import os
+from collections.abc import Iterator
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.agent.digest_models import DigestDetailLevel
+from app.agent.qa import ChatAgent, ChatUnavailableError
+from app.schemas.chat import ChatRequest
 from app.schemas.digest import DigestRequest, DigestResponse
 from app.services.content_digest import DigestGenerationError
 from app.services.pdf_digest import (
@@ -20,6 +26,7 @@ from app.services.pdf_digest import (
     UnsupportedPDFError,
     process_pdf_digest,
 )
+from app.services.rate_limit import SlidingWindowLimiter
 from app.services.request_context import DigestRequestContext
 from app.services.url_digest import (
     ContentTooLarge,
@@ -29,6 +36,8 @@ from app.services.url_digest import (
     UnsafeURL,
     process_digest_request,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="GistBox API",
@@ -206,3 +215,70 @@ async def _create_pdf_digest_response(
         if not cleanup_scheduled:
             context.clear()
 
+
+
+# Each client may ask 20 questions per 5 minutes, and everyone together 300.
+chat_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=300)
+chat_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=300)
+
+
+def _client_key(request: Request) -> str:
+    # Render's proxy appends the address it received the request from, so the
+    # last entry is the one a client cannot forge.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    addresses = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if addresses:
+        return addresses[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _ndjson(event: dict[str, str]) -> bytes:
+    return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _chat_events(pieces: Iterator[str]) -> Iterator[bytes]:
+    try:
+        for piece in pieces:
+            yield _ndjson({"type": "delta", "text": piece})
+    except Exception as exc:
+        logger.warning("Chat answer stopped early (%s)", type(exc).__name__)
+        yield _ndjson(
+            {"type": "error", "detail": "The answer was cut off. Try again."}
+        )
+        return
+    yield _ndjson({"type": "done"})
+
+
+@app.post("/chat")
+async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse:
+    """Streams an answer to a question about passages from the user's document.
+
+    The response is newline-delimited JSON: "delta" events carry text, then
+    one "done" or "error" event ends it. Nothing is stored.
+    """
+    if not chat_client_limiter.allow(_client_key(http_request)):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many questions. Wait a few minutes and try again.",
+        )
+    if not chat_total_limiter.allow("all"):
+        raise HTTPException(
+            status_code=429,
+            detail="GistBox is busy. Try again in a minute.",
+        )
+
+    try:
+        pieces = await run_in_threadpool(
+            ChatAgent().stream_answer,
+            request.question,
+            request.passages,
+            request.history,
+        )
+    except ChatUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return StreamingResponse(
+        _chat_events(pieces),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

@@ -1,5 +1,6 @@
 import logging
 import os
+from collections.abc import Iterator, Sequence
 from typing import Protocol
 
 from openai import OpenAI
@@ -63,6 +64,16 @@ class DigestProvider(Protocol):
         article_type: str,
         detail_level: DigestDetailLevel = "detailed",
     ) -> DigestOutput: ...
+
+
+class AnswerStreamer(Protocol):
+    """A provider that can stream a free-text answer for the chat endpoint."""
+
+    name: str
+
+    def stream_text(
+        self, system: str, messages: Sequence[dict[str, str]]
+    ) -> Iterator[str]: ...
 
 
 def _detail_guidance(detail_level: DigestDetailLevel) -> str:
@@ -131,6 +142,22 @@ class OpenAIDigestProvider:
         )
         return _parse_digest(response.choices[0].message.content)
 
+    def stream_text(
+        self, system: str, messages: Sequence[dict[str, str]]
+    ) -> Iterator[str]:
+        stream = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "system", "content": system}, *messages],
+            temperature=0.2,
+            stream=True,
+        )
+        try:
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        finally:
+            stream.close()
+
 
 class OpenRouterDigestProvider(OpenAIDigestProvider):
     name = "openrouter"
@@ -192,6 +219,29 @@ class GeminiDigestProvider:
         )
         return _parse_digest(response.output_text)
 
+    def stream_text(
+        self, system: str, messages: Sequence[dict[str, str]]
+    ) -> Iterator[str]:
+        from google.genai import types
+
+        contents = [
+            types.Content(
+                role="model" if message["role"] == "assistant" else "user",
+                parts=[types.Part(text=message["content"])],
+            )
+            for message in messages
+        ]
+        for chunk in self.client.models.generate_content_stream(
+            model=self.model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=0.2,
+            ),
+        ):
+            if chunk.text:
+                yield chunk.text
+
 
 class AnthropicDigestProvider:
     name = "anthropic"
@@ -231,6 +281,18 @@ class AnthropicDigestProvider:
             None,
         )
         return _parse_digest(text)
+
+    def stream_text(
+        self, system: str, messages: Sequence[dict[str, str]]
+    ) -> Iterator[str]:
+        with self.client.messages.stream(
+            model=self.model,
+            max_tokens=2048,
+            system=system,
+            messages=list(messages),
+            temperature=0.2,
+        ) as stream:
+            yield from stream.text_stream
 
 
 def build_digest_providers() -> list[DigestProvider]:
