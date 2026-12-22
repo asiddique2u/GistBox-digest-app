@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:gistbox_mobile/data/json_file.dart';
 import 'package:gistbox_mobile/models/digest_record.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -20,27 +20,19 @@ class JsonDigestHistoryStore implements DigestHistoryStore {
   static const _schemaVersion = 1;
   final Future<Directory> Function() _directoryProvider;
 
-  Future<File> _historyFile() async {
+  Future<JsonFile> _historyFile() async {
     final directory = await _directoryProvider();
-    return File(
-      '${directory.path}${Platform.pathSeparator}digest_history.json',
+    return JsonFile(
+      File('${directory.path}${Platform.pathSeparator}digest_history.json'),
     );
   }
 
   @override
   Future<List<DigestRecord>> load() async {
-    final file = await _historyFile();
-    final backup = File('${file.path}.bak');
-    final source = await file.exists()
-        ? file
-        : await backup.exists()
-        ? backup
-        : null;
-    if (source == null) {
+    final decoded = await (await _historyFile()).read();
+    if (decoded == null) {
       return [];
     }
-
-    final decoded = jsonDecode(await source.readAsString());
     if (decoded is! Map<String, dynamic> ||
         decoded['version'] != _schemaVersion ||
         decoded['items'] is! List<dynamic>) {
@@ -73,35 +65,8 @@ class JsonDigestHistoryStore implements DigestHistoryStore {
     await _write(await _historyFile(), const []);
   }
 
-  Future<void> _write(File file, List<DigestRecord> records) async {
-    await file.parent.create(recursive: true);
-
-    final temporary = File('${file.path}.tmp');
-    final backup = File('${file.path}.bak');
-    await temporary.writeAsString(
-      jsonEncode({
-        'version': _schemaVersion,
-        'items': records.map((item) => item.toStoredJson()).toList(),
-      }),
-      flush: true,
-    );
-
-    if (await backup.exists()) {
-      await backup.delete();
-    }
-    if (await file.exists()) {
-      await file.rename(backup.path);
-    }
-    try {
-      await temporary.rename(file.path);
-    } catch (_) {
-      if (await backup.exists() && !await file.exists()) {
-        await backup.rename(file.path);
-      }
-      rethrow;
-    }
-    if (await backup.exists()) {
-      await backup.delete();
-    }
-  }
+  Future<void> _write(JsonFile file, List<DigestRecord> records) => file.write({
+    'version': _schemaVersion,
+    'items': records.map((item) => item.toStoredJson()).toList(),
+  });
 }

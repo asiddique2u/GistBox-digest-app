@@ -2,8 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gistbox_mobile/data/gistbox_api.dart';
 import 'package:gistbox_mobile/data/json_digest_history_store.dart';
+import 'package:gistbox_mobile/data/news_groups_controller.dart';
 import 'package:gistbox_mobile/gistbox_app.dart';
 import 'package:gistbox_mobile/models/digest_record.dart';
+
+import 'news_group_fakes.dart';
+import 'rag_fakes.dart';
 
 void main() {
   testWidgets('creates and saves a digest for a valid study link', (
@@ -12,7 +16,13 @@ void main() {
     final repository = _FakeDigestRepository();
     final history = _FakeDigestHistoryStore();
     await tester.pumpWidget(
-      GistBoxApp(digestRepository: repository, historyStore: history),
+      GistBoxApp(
+        digestRepository: repository,
+        historyStore: history,
+        newsGroups: _noNewsGroups(),
+        pdfLibrary: fakeLibrary(),
+        chatRepository: FakeChatRepository(),
+      ),
     );
 
     await tester.enterText(
@@ -33,6 +43,9 @@ void main() {
       GistBoxApp(
         digestRepository: _FakeDigestRepository(),
         historyStore: _FakeDigestHistoryStore(),
+        newsGroups: _noNewsGroups(),
+        pdfLibrary: fakeLibrary(),
+        chatRepository: FakeChatRepository(),
       ),
     );
 
@@ -62,6 +75,9 @@ void main() {
       GistBoxApp(
         digestRepository: _FakeDigestRepository(),
         historyStore: history,
+        newsGroups: _noNewsGroups(),
+        pdfLibrary: fakeLibrary(),
+        chatRepository: FakeChatRepository(),
       ),
     );
 
@@ -78,6 +94,11 @@ void main() {
     expect(history.records, isEmpty);
   });
 }
+
+NewsGroupsController _noNewsGroups() => NewsGroupsController(
+  store: FakeNewsGroupStore(),
+  digestRepository: _FakeDigestRepository(),
+);
 
 class _FakeDigestRepository implements DigestRepository {
   String? lastUrl;

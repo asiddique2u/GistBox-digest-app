@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:gistbox_mobile/data/json_digest_history_store.dart';
 import 'package:gistbox_mobile/models/digest_record.dart';
+import 'package:gistbox_mobile/widgets/digest_markdown.dart';
 
 class DigestResultScreen extends StatefulWidget {
   const DigestResultScreen({
@@ -25,58 +25,6 @@ class DigestResultScreen extends StatefulWidget {
 class _DigestResultScreenState extends State<DigestResultScreen> {
   late String? _saveError = widget.initialSaveError;
   bool _isSaving = false;
-
-  MarkdownStyleSheet _markdownStyleSheet(BuildContext context) {
-    final theme = Theme.of(context);
-    final body = theme.textTheme.bodyMedium;
-    return MarkdownStyleSheet(
-      a: TextStyle(color: theme.colorScheme.primary),
-      p: body,
-      pPadding: EdgeInsets.zero,
-      code: body?.copyWith(fontFamily: 'monospace'),
-      h1: theme.textTheme.headlineSmall,
-      h1Padding: EdgeInsets.zero,
-      h2: theme.textTheme.titleLarge,
-      h2Padding: EdgeInsets.zero,
-      h3: theme.textTheme.titleMedium,
-      h3Padding: EdgeInsets.zero,
-      h4: theme.textTheme.bodyLarge,
-      h4Padding: EdgeInsets.zero,
-      h5: theme.textTheme.bodyLarge,
-      h5Padding: EdgeInsets.zero,
-      h6: theme.textTheme.bodyLarge,
-      h6Padding: EdgeInsets.zero,
-      em: const TextStyle(fontStyle: FontStyle.italic),
-      strong: const TextStyle(fontWeight: FontWeight.bold),
-      del: const TextStyle(decoration: TextDecoration.lineThrough),
-      blockquote: body,
-      img: body,
-      checkbox: body?.copyWith(color: theme.colorScheme.primary),
-      blockSpacing: 8,
-      listIndent: 24,
-      listBullet: body,
-      listBulletPadding: const EdgeInsets.only(right: 4),
-      tableHead: const TextStyle(fontWeight: FontWeight.w600),
-      tableBody: body,
-      tableBorder: TableBorder.all(color: theme.colorScheme.outlineVariant),
-      blockquotePadding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 4,
-      ),
-      blockquoteDecoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(3),
-        border: Border(
-          left: BorderSide(color: theme.colorScheme.primary, width: 3),
-        ),
-      ),
-      codeblockPadding: const EdgeInsets.all(8),
-      codeblockDecoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(2),
-      ),
-    );
-  }
 
   Future<void> _retrySave() async {
     setState(() => _isSaving = true);
@@ -145,15 +93,7 @@ class _DigestResultScreenState extends State<DigestResultScreen> {
             ),
           ],
           const SizedBox(height: 12),
-          // Avoid network requests from image links in untrusted digest text.
-          MarkdownBody(
-            data: widget.record.summary,
-            selectable: true,
-            styleSheet: _markdownStyleSheet(context),
-            imageBuilder: (_, _, alt) => alt == null || alt.isEmpty
-                ? const SizedBox.shrink()
-                : Text(alt),
-          ),
+          DigestMarkdown(widget.record.summary),
         ],
       ),
     ),

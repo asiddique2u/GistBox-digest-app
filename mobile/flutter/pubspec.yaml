@@ -1,20 +1,26 @@
 name: gistbox_mobile
 description: GistBox Android app for creating and revisiting educational digests.
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ">=3.10.0 <4.0.0"
   flutter: ">=3.38.0"
 
 dependencies:
+  characters: ^1.4.1
+  crypto: ^3.0.8
   file_picker: ^13.4.0
   flutter:
     sdk: flutter
   flutter_markdown_plus: ^1.0.12
+  flutter_onnxruntime: ^1.10.0
   http: ^1.6.0
   material_ui: ^1.11.1
   path_provider: ^2.1.6
+  # 2.7+ compiles a C library in a build hook, which needs Visual Studio to
+  # run `flutter test` on Windows. 2.6.x only downloads prebuilt PDFium.
+  pdfrx: 2.6.6
 
 dev_dependencies:
   flutter_lints: ^6.0.0

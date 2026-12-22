@@ -1,0 +1,200 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:gistbox_mobile/data/gistbox_api.dart' show serviceBusyMessage;
+import 'package:http/http.dart' as http;
+
+/// A passage sent with a question; [id] is the number the answer cites.
+class ChatPassage {
+  const ChatPassage({
+    required this.id,
+    required this.document,
+    required this.page,
+    required this.text,
+  });
+
+  final int id;
+  final String document;
+  final int page;
+  final String text;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'document': document,
+    'page': page,
+    'text': text,
+  };
+}
+
+class ChatTurn {
+  const ChatTurn({required this.fromUser, required this.content});
+
+  final bool fromUser;
+  final String content;
+
+  Map<String, Object?> toJson() => {
+    'role': fromUser ? 'user' : 'assistant',
+    'content': content,
+  };
+}
+
+class ChatApiException implements Exception {
+  const ChatApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+abstract interface class ChatRepository {
+  /// The answer as it is written, piece by piece.
+  Stream<String> ask({
+    required String question,
+    required List<ChatPassage> passages,
+    List<ChatTurn> history,
+  });
+
+  /// Wakes the backend, which sleeps when idle, before the first question.
+  Future<void> wakeUp();
+}
+
+class GistBoxChatApi implements ChatRepository {
+  GistBoxChatApi({
+    required String baseUrl,
+    required http.Client client,
+    // The backend can take about a minute to wake up.
+    this.firstResponseTimeout = const Duration(seconds: 75),
+    this.idleTimeout = const Duration(seconds: 45),
+  }) : _baseUrl = baseUrl,
+       _client = client;
+
+  final String _baseUrl;
+  final http.Client _client;
+  final Duration firstResponseTimeout;
+  final Duration idleTimeout;
+
+  static const _unreachable =
+      'Could not reach GistBox. Check your connection and try again.';
+
+  Uri _endpoint(String path) {
+    final base = Uri.tryParse(_baseUrl);
+    if (base == null ||
+        base.host.isEmpty ||
+        (base.scheme != 'http' && base.scheme != 'https')) {
+      throw const ChatApiException('The GistBox API URL is not configured.');
+    }
+    return base.resolve(path);
+  }
+
+  @override
+  Future<void> wakeUp() async {
+    try {
+      await _client.get(_endpoint('/health')).timeout(firstResponseTimeout);
+    } on Exception {
+      // Only a head start; the question itself reports any problem.
+    }
+  }
+
+  @override
+  Stream<String> ask({
+    required String question,
+    required List<ChatPassage> passages,
+    List<ChatTurn> history = const [],
+  }) async* {
+    final request = http.Request('POST', _endpoint('/chat'))
+      ..headers['content-type'] = 'application/json'
+      ..body = jsonEncode({
+        'question': question,
+        'passages': [for (final passage in passages) passage.toJson()],
+        'history': [for (final turn in history) turn.toJson()],
+      });
+
+    final http.StreamedResponse response;
+    try {
+      response = await _client.send(request).timeout(firstResponseTimeout);
+    } on TimeoutException {
+      throw const ChatApiException(
+        'GistBox took too long to answer. Try again.',
+      );
+    } on SocketException {
+      throw const ChatApiException(_unreachable);
+    } on http.ClientException {
+      throw const ChatApiException(_unreachable);
+    }
+
+    if (response.statusCode != HttpStatus.ok) {
+      throw ChatApiException(await _errorMessage(response));
+    }
+
+    var finished = false;
+    try {
+      await for (final line
+          in response.stream
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .timeout(idleTimeout)) {
+        if (line.trim().isEmpty) {
+          continue;
+        }
+        final event = jsonDecode(line);
+        if (event is! Map<String, Object?>) {
+          throw const FormatException('Unexpected event');
+        }
+        switch (event['type']) {
+          case 'delta':
+            final text = event['text'];
+            if (text is String) {
+              yield text;
+            }
+          case 'done':
+            finished = true;
+          case 'error':
+            final detail = event['detail'];
+            throw ChatApiException(
+              detail is String ? detail : 'The answer was cut off. Try again.',
+            );
+        }
+        if (finished) {
+          break;
+        }
+      }
+    } on ChatApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ChatApiException('The answer stopped arriving. Try again.');
+    } on FormatException {
+      throw const ChatApiException('GistBox sent an answer it could not read.');
+    } on Exception {
+      throw const ChatApiException('The connection was lost. Try again.');
+    }
+    if (!finished) {
+      throw const ChatApiException('The answer was cut off. Try again.');
+    }
+  }
+
+  static Future<String> _errorMessage(http.StreamedResponse response) async {
+    String body;
+    try {
+      body = await response.stream.bytesToString();
+    } on Exception {
+      body = '';
+    }
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, Object?> && decoded['detail'] is String) {
+        return decoded['detail']! as String;
+      }
+      if (response.statusCode == HttpStatus.unprocessableEntity) {
+        return 'This question could not be sent. Try a shorter question.';
+      }
+    } on FormatException {
+      // Plain-text replies come from the hosting service, not GistBox.
+    }
+    if (const {429, 502, 503, 504}.contains(response.statusCode)) {
+      return serviceBusyMessage;
+    }
+    return 'GistBox could not answer (error ${response.statusCode}).';
+  }
+}

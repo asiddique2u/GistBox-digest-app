@@ -1,17 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:gistbox_mobile/data/gistbox_api.dart';
 import 'package:gistbox_mobile/data/json_digest_history_store.dart';
-import 'package:gistbox_mobile/screens/digest_home_screen.dart';
+import 'package:gistbox_mobile/data/news_groups_controller.dart';
+import 'package:gistbox_mobile/rag/chat_api.dart';
+import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
+import 'package:gistbox_mobile/screens/home_shell.dart';
 
 class GistBoxApp extends StatelessWidget {
   const GistBoxApp({
     super.key,
     required this.digestRepository,
     required this.historyStore,
+    required this.newsGroups,
+    required this.pdfLibrary,
+    required this.chatRepository,
   });
 
   final DigestRepository digestRepository;
   final DigestHistoryStore historyStore;
+  final NewsGroupsController newsGroups;
+  final PdfLibraryController pdfLibrary;
+  final ChatRepository chatRepository;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -41,9 +50,12 @@ class GistBoxApp extends StatelessWidget {
         ),
       ),
     ),
-    home: DigestHomeScreen(
+    home: HomeShell(
       digestRepository: digestRepository,
       historyStore: historyStore,
+      newsGroups: newsGroups,
+      pdfLibrary: pdfLibrary,
+      chatRepository: chatRepository,
     ),
   );
 }
