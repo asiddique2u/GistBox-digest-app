@@ -89,6 +89,9 @@ class ResearchResponse(BaseModel):
     level: StudyLevel
     outline: list[OutlineTopic]
     sources: list[ResearchSource] = Field(max_length=MAX_RESEARCH_SOURCES)
+    # Set when the live web search could not be used and the sources were
+    # suggested by an AI model without searching; the app shows it.
+    notice: str | None = None
 
 
 # Pages the phone downloads arrive with scripts and styles removed.

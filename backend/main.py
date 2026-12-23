@@ -13,6 +13,8 @@ from starlette.datastructures import UploadFile
 from app.agent.digest_models import DigestDetailLevel
 from app.agent.qa import ChatAgent, ChatUnavailableError
 from app.agent.research import (
+    FallbackReason,
+    FallbackResearchAgent,
     ResearchAgent,
     ResearchFailedError,
     ResearchUnavailableError,
@@ -306,6 +308,10 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
 research_client_limiter = SlidingWindowLimiter(limit=10, window_seconds=86_400)
 # Each search is a paid OpenAI request, so the whole server allows 50 a day.
 research_total_limiter = SlidingWindowLimiter(limit=50, window_seconds=86_400)
+# When web search cannot be used, a much cheaper OpenRouter model suggests
+# sources instead; it has its own, larger limits.
+fallback_client_limiter = SlidingWindowLimiter(limit=30, window_seconds=86_400)
+fallback_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=86_400)
 outline_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=3_600)
 extract_client_limiter = SlidingWindowLimiter(limit=120, window_seconds=3_600)
 quiz_client_limiter = SlidingWindowLimiter(limit=40, window_seconds=3_600)
@@ -327,25 +333,49 @@ def _check_limits(
 
 @app.post("/research", response_model=ResearchResponse)
 async def research(request: ResearchRequest, http_request: Request) -> ResearchResponse:
-    """Searches the web for a study outline and sources. Nothing is stored."""
+    """Finds a study outline and sources. Nothing is stored.
+
+    The paid OpenAI web search is tried first. When it is not set up, its
+    daily limits are used up, or it fails, an OpenRouter model suggests
+    sources without searching, and the response carries a notice saying so.
+    """
+    reason: FallbackReason = "unavailable"
     try:
-        # Checked before the limits, so requests that cannot reach OpenAI
-        # do not use up anyone's daily searches.
-        agent = ResearchAgent()
-    except ResearchUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        agent: ResearchAgent | None = ResearchAgent()
+    except ResearchUnavailableError:
+        agent = None
+    # The limits are checked only when the search can run, so requests that
+    # cannot reach OpenAI do not use up anyone's daily searches.
+    if agent is not None and research_client_limiter.allow(_client_key(http_request)):
+        if research_total_limiter.allow("all"):
+            try:
+                return await run_in_threadpool(
+                    agent.research, request.topic, request.level, request.documents
+                )
+            except (ResearchUnavailableError, ResearchFailedError) as exc:
+                logger.warning("Web search failed, using the fallback (%s)", exc)
+        else:
+            reason = "limit"
+    elif agent is not None:
+        reason = "limit"
+
     _check_limits(
         http_request,
-        research_client_limiter,
-        research_total_limiter,
-        "You have used today's 10 web searches. Try again tomorrow, or build "
-        "a pack from your own files.",
-        total_message="GistBox has reached today's limit for web searches. "
-        "Try again tomorrow, or build a pack from your own files.",
+        fallback_client_limiter,
+        fallback_total_limiter,
+        "You have used today's searches for sources. Try again tomorrow, or "
+        "build a pack from your own files.",
+        total_message="GistBox has reached today's limit for searches. Try "
+        "again tomorrow, or build a pack from your own files.",
     )
     try:
+        fallback = FallbackResearchAgent()
         return await run_in_threadpool(
-            agent.research, request.topic, request.level, request.documents
+            fallback.research,
+            request.topic,
+            request.level,
+            request.documents,
+            reason,
         )
     except ResearchUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

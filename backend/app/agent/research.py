@@ -4,9 +4,9 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import load_dotenv
@@ -346,3 +346,142 @@ class ResearchAgent:
         if not isinstance(raw, dict):
             raise ResearchFailedError("The research returned an unreadable result")
         return build_research_response(topic, level, raw, searched_urls(response))
+
+
+# The fallback when the paid web search cannot be used: an OpenRouter model
+# suggests sources from what it already knows, without searching the web.
+DEFAULT_FALLBACK_MODEL = "openai/gpt-4o-mini"
+FALLBACK_TIMEOUT_SECONDS = 60
+FALLBACK_MAX_TOKENS = 4_000
+
+FallbackReason = Literal["limit", "unavailable"]
+FALLBACK_NOTICES: dict[str, str] = {
+    "limit": (
+        "Reduced search: today's web search limit is used up, so these "
+        "sources were suggested by AI without searching the web. Some links "
+        "may not open."
+    ),
+    "unavailable": (
+        "Reduced search: web search is not available right now, so these "
+        "sources were suggested by AI without searching the web. Some links "
+        "may not open."
+    ),
+}
+
+FALLBACK_PROMPT = RESEARCH_PROMPT.replace(
+    "Search the web, then return", "You cannot search the web. Return"
+).replace(
+    "- Only use URLs you actually found while searching; never construct or guess a URL",
+    "- Only suggest URLs you are confident exist and are stable. Aim for 8 "
+    "to 10 sources, preferring Wikipedia articles (one per main subtopic, "
+    "such as https://en.wikipedia.org/wiki/Calvin_cycle), OpenStax textbook "
+    "pages, official documentation, and well-known university or government "
+    "pages. Never invent a URL\n"
+    "- No journal article pages (ScienceDirect, Springer, Wiley, JSTOR): "
+    "they are usually paywalled\n"
+    "- Reply with only the JSON object, with keys outline and sources",
+)
+
+
+class ChatClient(Protocol):
+    """The part of the OpenAI-compatible client the fallback uses."""
+
+    chat: Any
+
+
+def _json_object(text: str) -> dict[str, Any]:
+    """Reads a JSON object, also when a model wraps it in a code fence."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ResearchFailedError("The research returned an unreadable result")
+    try:
+        value = json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise ResearchFailedError("The research returned an unreadable result") from exc
+    if not isinstance(value, dict):
+        raise ResearchFailedError("The research returned an unreadable result")
+    return value
+
+
+class FallbackResearchAgent:
+    def __init__(
+        self,
+        client: ChatClient | None = None,
+        model: str | None = None,
+        find_dead_links: Callable[[Iterable[str]], set[str]] | None = None,
+    ) -> None:
+        load_dotenv(dotenv_path=DOTENV_PATH)
+        self.model = (
+            model
+            or os.getenv("RESEARCH_FALLBACK_MODEL")
+            or os.getenv("OPENROUTER_MODEL")
+            or DEFAULT_FALLBACK_MODEL
+        )
+        if client is None:
+            api_key = os.getenv("OPENROUTER_API_KEY")
+            if not api_key:
+                raise ResearchUnavailableError("Web research is not set up on this server.")
+            from openai import OpenAI
+
+            client = OpenAI(
+                api_key=api_key,
+                base_url="https://openrouter.ai/api/v1",
+                timeout=FALLBACK_TIMEOUT_SECONDS,
+                max_retries=0,
+            )
+        self.client = client
+        if find_dead_links is None:
+            from ..services.link_check import dead_links
+
+            find_dead_links = dead_links
+        self.find_dead_links = find_dead_links
+
+    def research(
+        self,
+        topic: str,
+        level: StudyLevel,
+        documents: Sequence[DocumentHint],
+        reason: FallbackReason,
+    ) -> ResearchResponse:
+        try:
+            completion = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": FALLBACK_PROMPT},
+                    {"role": "user", "content": research_user_prompt(topic, level, documents)},
+                ],
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "study_pack",
+                        "schema": RESEARCH_SCHEMA,
+                        "strict": True,
+                    },
+                },
+                max_tokens=FALLBACK_MAX_TOKENS,
+                temperature=0.2,
+            )
+        except Exception as exc:
+            logger.warning("Fallback research failed (%s)", type(exc).__name__)
+            raise ResearchFailedError("The search for sources failed. Try again.") from exc
+
+        usage = getattr(completion, "usage", None)
+        if usage is not None:
+            logger.info(
+                "Fallback research used %s input and %s output tokens",
+                getattr(usage, "prompt_tokens", "?"),
+                getattr(usage, "completion_tokens", "?"),
+            )
+        choices = getattr(completion, "choices", None) or []
+        text = getattr(getattr(choices[0], "message", None), "content", "") if choices else ""
+        result = build_research_response(topic, level, _json_object(text or ""))
+        dead = self.find_dead_links(str(source.url) for source in result.sources)
+        sources = [source for source in result.sources if str(source.url) not in dead]
+        if not sources:
+            raise ResearchFailedError(
+                "No working sources were found. Try again later, or build a "
+                "pack from your own files."
+            )
+        return result.model_copy(
+            update={"sources": sources, "notice": FALLBACK_NOTICES[reason]}
+        )
