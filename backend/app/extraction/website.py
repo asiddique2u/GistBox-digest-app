@@ -68,7 +68,7 @@ def _has_sentence(text: str) -> bool:
     return any(len(line) >= MIN_SENTENCE_CHARS for line in text.splitlines())
 
 
-def extract_website_contents(html: str) -> str:
+def extract_website_contents(html: str, max_chars: int = MAX_PAGE_TEXT_CHARS) -> str:
     soup = BeautifulSoup(html, "html.parser")
     title = soup.title.get_text(" ", strip=True) if soup.title else "No title found"
     body = soup.body or soup
@@ -86,7 +86,7 @@ def extract_website_contents(html: str) -> str:
             for paragraph in body.find_all("p")
         ):
             raise NoReadableContentError("The page has no readable content")
-    return f"{title}\n\n{text}"[:MAX_PAGE_TEXT_CHARS]
+    return f"{title}\n\n{text}"[:max_chars]
 
 
 def extract_website_links(html: str, base_url: str) -> list[tuple[str, str]]:
