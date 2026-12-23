@@ -153,6 +153,9 @@ void main() {
           everyElement(SourceStatus.added),
         );
         expect(setup.api.extractCalls, ['https://open.example/light']);
+        // The phone downloaded the page and sent it for reading.
+        expect(setup.downloader.pageDownloads, ['https://open.example/light']);
+        expect(setup.api.extractHtml.single, contains('Page at'));
         expect(setup.downloader.downloads, [
           'https://uni.example/notes.pdf#page=3',
         ]);
@@ -240,6 +243,39 @@ void main() {
       expect(
         setup.library.documentById(pack.sources[0].documentId!)!.kind,
         DocumentKind.pdf,
+      );
+    });
+
+    test('lets the server fetch a page the phone could not reach', () async {
+      final setup = StudySetup();
+      setup.downloader.pageFailures['https://open.example/light'] =
+          const SourceDownloadException('The site returned error 403.');
+      final id = await setup.controller.createPack(
+        topic: 'Photosynthesis',
+        level: StudyLevel.school,
+        searchWeb: true,
+      );
+      await setup.controller.collectSources(id);
+      expect(setup.api.extractCalls, ['https://open.example/light']);
+      expect(setup.api.extractHtml, [null]);
+      final pack = setup.controller.packById(id)!;
+      expect(pack.sources.first.status, SourceStatus.added);
+    });
+
+    test('a page link that the phone finds is a PDF is read as one', () async {
+      final setup = StudySetup();
+      setup.downloader.pageFailures['https://open.example/light'] =
+          const SourceDownloadException('A PDF', isPdf: true);
+      final id = await setup.controller.createPack(
+        topic: 'Photosynthesis',
+        level: StudyLevel.school,
+        searchWeb: true,
+      );
+      await setup.controller.collectSources(id);
+      expect(setup.api.extractCalls, isEmpty);
+      expect(
+        setup.downloader.downloads,
+        contains('https://open.example/light'),
       );
     });
 

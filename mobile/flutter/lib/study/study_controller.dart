@@ -496,7 +496,18 @@ class StudyController extends ChangeNotifier {
         }
       }
     }
-    final page = await _api.extract(url);
+    // The phone downloads the page itself: many sites, Wikipedia among
+    // them, refuse cloud servers. If the phone can't, the server tries.
+    String? html;
+    try {
+      html = await _downloader.downloadPage(url);
+    } on SourceDownloadException catch (error) {
+      if (error.isPdf) {
+        return _collectPdf(pack, source, url);
+      }
+      html = null;
+    }
+    final page = await _api.extract(url, html: html);
     if (page.isPdf) {
       return _collectPdf(pack, source, url);
     }

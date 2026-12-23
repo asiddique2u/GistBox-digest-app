@@ -70,6 +70,7 @@ class FakeStudyRepository implements StudyRepository {
   final researchCalls = <(String, StudyLevel, List<DocumentHint>)>[];
   final outlineCalls = <List<DocumentHint>>[];
   final extractCalls = <String>[];
+  final extractHtml = <String?>[];
   final quizCalls = <(String, List<ChatPassage>, List<String>)>[];
 
   @override
@@ -96,8 +97,9 @@ class FakeStudyRepository implements StudyRepository {
   }
 
   @override
-  Future<ExtractedPage> extract(String url) async {
+  Future<ExtractedPage> extract(String url, {String? html}) async {
     extractCalls.add(url);
+    extractHtml.add(html);
     final page = pages[url];
     if (page != null) {
       return page;
@@ -147,6 +149,18 @@ class FakeStudyRepository implements StudyRepository {
 class FakePdfDownloader implements PdfDownloader {
   final downloads = <String>[];
   final failures = <String, SourceDownloadException>{};
+  final pageDownloads = <String>[];
+  final pageFailures = <String, SourceDownloadException>{};
+
+  @override
+  Future<String> downloadPage(String url) async {
+    pageDownloads.add(url);
+    final failure = pageFailures[url];
+    if (failure != null) {
+      throw failure;
+    }
+    return '<html><body>Page at $url</body></html>';
+  }
 
   @override
   Future<File> download(String url) async {

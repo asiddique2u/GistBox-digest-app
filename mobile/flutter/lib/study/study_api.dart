@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:gistbox_mobile/data/gistbox_api.dart' show serviceBusyMessage;
 import 'package:gistbox_mobile/rag/chat_api.dart' show ChatPassage;
@@ -95,7 +96,9 @@ abstract interface class StudyRepository {
     required List<DocumentHint> documents,
   });
 
-  Future<ExtractedPage> extract(String url);
+  /// Reads a web page's text. With [html], the phone already downloaded
+  /// the page and the server only reads it.
+  Future<ExtractedPage> extract(String url, {String? html});
 
   Future<List<QuizDraft>> quiz({
     required String topic,
@@ -250,9 +253,10 @@ class GistBoxStudyApi implements StudyRepository {
   }
 
   @override
-  Future<ExtractedPage> extract(String url) async {
+  Future<ExtractedPage> extract(String url, {String? html}) async {
     final body = await _post('/extract', {
       'url': url,
+      'html': ?html,
     }, timeout: const Duration(seconds: 90));
     return ExtractedPage(
       url: body['url'] is String ? body['url']! as String : url,
@@ -314,12 +318,19 @@ class GistBoxStudyApi implements StudyRepository {
 }
 
 class SourceDownloadException implements Exception {
-  const SourceDownloadException(this.message, {this.notPdf = false});
+  const SourceDownloadException(
+    this.message, {
+    this.notPdf = false,
+    this.isPdf = false,
+  });
 
   final String message;
 
   /// The link served something other than a PDF, such as a web page.
   final bool notPdf;
+
+  /// A web page link served a PDF instead.
+  final bool isPdf;
 
   @override
   String toString() => message;
@@ -329,7 +340,35 @@ class SourceDownloadException implements Exception {
 abstract interface class PdfDownloader {
   /// Saves the PDF at [url] into a temporary file, which the caller deletes.
   Future<File> download(String url);
+
+  /// Downloads the web page at [url] on the phone, because many sites
+  /// refuse cloud servers, and returns its HTML without scripts or styles.
+  Future<String> downloadPage(String url);
 }
+
+/// Below the server's 2,000,000 character limit.
+const maxPageHtmlChars = 1900000;
+
+/// Removes parts of a page that hold no readable text, so it is small
+/// enough to send to the server.
+String trimPageHtml(String html, {int maxChars = maxPageHtmlChars}) {
+  var trimmed = html
+      .replaceAll(_hiddenParts, ' ')
+      .replaceAll(_comments, ' ')
+      .replaceAll(_inlineImages, '');
+  if (trimmed.length > maxChars) {
+    trimmed = trimmed.substring(0, maxChars);
+  }
+  return trimmed;
+}
+
+final _hiddenParts = RegExp(
+  r'<(script|style|noscript|svg|template|iframe)\b[^>]*>.*?</\1\s*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _comments = RegExp('<!--.*?-->', dotAll: true);
+final _inlineImages = RegExp(r'data:[a-z/+.-]+;base64,[A-Za-z0-9+/=]+');
 
 class HttpPdfDownloader implements PdfDownloader {
   HttpPdfDownloader({
@@ -344,6 +383,62 @@ class HttpPdfDownloader implements PdfDownloader {
   final Future<Directory> Function() _temporaryDirectory;
   final int maxBytes;
   final Duration timeout;
+
+  /// Pages are read up to this size before trimming.
+  static const maxPageBytes = 6 * 1000 * 1000;
+
+  /// An honest client name: sites accept it more often than a made-up
+  /// browser name, which some treat as a disguised bot.
+  static const userAgent =
+      'Mozilla/5.0 (compatible; GistBox/1.1; '
+      '+https://gist-box-digest-app.vercel.app)';
+
+  @override
+  Future<String> downloadPage(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      throw const SourceDownloadException('The link is not a web address.');
+    }
+    try {
+      final request = http.Request('GET', uri.removeFragment())
+        ..headers['accept'] =
+            'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.5'
+        ..headers['accept-language'] = 'en;q=0.9,*;q=0.5'
+        ..headers['user-agent'] = userAgent;
+      final response = await _client.send(request).timeout(timeout);
+      if (response.statusCode != HttpStatus.ok) {
+        throw SourceDownloadException(
+          'The site returned error ${response.statusCode}.',
+        );
+      }
+      final type = (response.headers['content-type'] ?? '').toLowerCase();
+      if (type.contains('application/pdf') ||
+          type.contains('application/x-pdf')) {
+        throw const SourceDownloadException('A PDF', isPdf: true);
+      }
+      if (type.isNotEmpty && !type.contains('html')) {
+        throw const SourceDownloadException('Not a web page.');
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(timeout)) {
+        bytes.add(chunk);
+        if (bytes.length > maxPageBytes) {
+          throw const SourceDownloadException('The page is too large.');
+        }
+      }
+      final latin = type.contains('iso-8859-1') || type.contains('1252');
+      final html = latin
+          ? latin1.decode(bytes.takeBytes())
+          : utf8.decode(bytes.takeBytes(), allowMalformed: true);
+      return trimPageHtml(html);
+    } on SourceDownloadException {
+      rethrow;
+    } on TimeoutException {
+      throw const SourceDownloadException('The site took too long.');
+    } on Exception {
+      throw const SourceDownloadException('The site could not be reached.');
+    }
+  }
 
   @override
   Future<File> download(String url) async {
@@ -361,7 +456,7 @@ class HttpPdfDownloader implements PdfDownloader {
       final request = http.Request('GET', uri.removeFragment())
         ..headers['accept'] = 'application/pdf,*/*;q=0.5'
         // Some university servers refuse the default "Dart/3" client name.
-        ..headers['user-agent'] = 'Mozilla/5.0 (Linux; Android) GistBox/1.1';
+        ..headers['user-agent'] = userAgent;
       final response = await _client.send(request).timeout(timeout);
       if (response.statusCode != HttpStatus.ok) {
         throw SourceDownloadException(

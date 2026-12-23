@@ -163,6 +163,86 @@ void main() {
     });
   });
 
+  test('extract sends the page the phone downloaded', () async {
+    late Map<String, Object?> sent;
+    final api = _api((request) async {
+      sent = jsonDecode(request.body) as Map<String, Object?>;
+      return _json({'url': 'https://a.org', 'kind': 'web', 'text': 'Body'});
+    });
+    await api.extract('https://a.org', html: '<p>Hi</p>');
+    expect(sent, {'url': 'https://a.org', 'html': '<p>Hi</p>'});
+    await api.extract('https://a.org');
+    expect(sent, {'url': 'https://a.org'});
+  });
+
+  test('trimPageHtml drops scripts, styles and inline images', () {
+    final trimmed = trimPageHtml(
+      '<html><head><style>p{}</style><SCRIPT type="x">var a = "</p>";'
+      '</script></head><body><!-- note --><p>Cells divide.</p>'
+      '<img src="data:image/png;base64,AAAA"><svg><path/></svg></body></html>',
+    );
+    expect(trimmed, contains('<p>Cells divide.</p>'));
+    expect(trimmed, isNot(contains('var a')));
+    expect(trimmed, isNot(contains('p{}')));
+    expect(trimmed, isNot(contains('note')));
+    expect(trimmed, isNot(contains('AAAA')));
+    expect(trimmed, isNot(contains('<path')));
+    expect(trimPageHtml('x' * 50, maxChars: 10), hasLength(10));
+  });
+
+  group('HttpPdfDownloader.downloadPage', () {
+    HttpPdfDownloader downloader(
+      List<int> body,
+      Map<String, String> headers, [
+      int status = 200,
+      void Function(http.BaseRequest)? onRequest,
+    ]) => HttpPdfDownloader(
+      client: MockClient.streaming((request, _) async {
+        onRequest?.call(request);
+        return http.StreamedResponse(
+          Stream.value(body),
+          status,
+          headers: headers,
+        );
+      }),
+      temporaryDirectory: () async => Directory.systemTemp,
+    );
+
+    test('returns the trimmed page and looks like a browser', () async {
+      late http.BaseRequest seen;
+      final html = await downloader(
+        utf8.encode('<p>Zellteilung</p><script>x()</script>'),
+        {'content-type': 'text/html; charset=utf-8'},
+        200,
+        (request) => seen = request,
+      ).downloadPage('https://de.example/zelle#oben');
+      expect(html, '<p>Zellteilung</p> ');
+      expect(seen.url.hasFragment, isFalse);
+      expect(seen.headers['user-agent'], contains('GistBox'));
+    });
+
+    test('says when the link is a PDF or the site refuses', () async {
+      await expectLater(
+        downloader(utf8.encode('%PDF-'), {
+          'content-type': 'application/pdf',
+        }).downloadPage('https://a.org/x'),
+        throwsA(
+          isA<SourceDownloadException>().having((e) => e.isPdf, 'isPdf', true),
+        ),
+      );
+      await expectLater(
+        downloader(utf8.encode('no'), {
+          'content-type': 'text/html',
+        }, 403).downloadPage('https://a.org/x'),
+        throwsA(
+          isA<SourceDownloadException>()
+              .having((e) => e.message, 'message', contains('403'))
+              .having((e) => e.isPdf, 'isPdf', false),
+        ),
+      );
+    });
+  });
+
   group('HttpPdfDownloader', () {
     late Directory directory;
 
