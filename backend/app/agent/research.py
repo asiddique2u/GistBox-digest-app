@@ -258,6 +258,12 @@ def build_research_response(
     return ResearchResponse(topic=topic, level=level, outline=outline, sources=sources)
 
 
+# Hard caps on what one paid search can cost. A search used about 2,000
+# output tokens in trials; the room above that is for reasoning.
+RESEARCH_MAX_OUTPUT_TOKENS = 6_000
+RESEARCH_MAX_TOOL_CALLS = 3
+
+
 class ResearchAgent:
     def __init__(
         self, client: ResponsesClient | None = None, model: str | None = None
@@ -285,6 +291,8 @@ class ResearchAgent:
             response = self.client.responses.create(
                 model=self.model,
                 tools=[{"type": "web_search", "search_context_size": "low"}],
+                max_tool_calls=RESEARCH_MAX_TOOL_CALLS,
+                max_output_tokens=RESEARCH_MAX_OUTPUT_TOKENS,
                 include=["web_search_call.action.sources"],
                 reasoning={"effort": "low"},
                 instructions=RESEARCH_PROMPT,
@@ -303,11 +311,22 @@ class ResearchAgent:
             raise ResearchFailedError("The web search failed. Try again.") from exc
 
         usage = getattr(response, "usage", None)
+        searches = sum(
+            1
+            for item in getattr(response, "output", None) or []
+            if getattr(item, "type", None) == "web_search_call"
+        )
         if usage is not None:
             logger.info(
-                "Research used %s input and %s output tokens",
+                "Research used %s input and %s output tokens and %s web searches",
                 getattr(usage, "input_tokens", "?"),
                 getattr(usage, "output_tokens", "?"),
+                searches,
+            )
+        if getattr(response, "status", None) == "incomplete":
+            # The output cap was reached before the answer was finished.
+            raise ResearchFailedError(
+                "The web search ran out of room. Try a narrower topic."
             )
         try:
             raw = json.loads(getattr(response, "output_text", "") or "")
