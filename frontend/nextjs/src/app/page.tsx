@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
+import { AppHeader } from "@/components/AppHeader";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRef, useState, type FormEvent } from "react";
@@ -279,23 +280,7 @@ export default function Home() {
 
   return (
     <main className="site-shell">
-      <header className="topbar">
-        <Link className="brand" href="/" aria-label="GistBox home">
-          <span className="brand-mark">
-            <BookOpen size={19} strokeWidth={2.2} />
-          </span>
-          <span className="brand-name">
-            gist<span>box</span>
-          </span>
-        </Link>
-
-        <nav className="topbar-nav" aria-label="Main navigation">
-          <a href="#how-it-works">How it works</a>
-          <a className="topbar-cta" href="#digest-form">
-            Try it out <ArrowUpRight size={15} />
-          </a>
-        </nav>
-      </header>
+      <AppHeader />
 
       <section className="hero">
         <div className="hero-copy">
