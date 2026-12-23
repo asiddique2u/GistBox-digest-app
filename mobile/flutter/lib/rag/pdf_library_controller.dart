@@ -197,11 +197,26 @@ class PdfLibraryController extends ChangeNotifier {
     }
   }
 
+  /// Documents that belong to no study pack, newest first.
+  List<LibraryDocument> get askDocuments =>
+      _documents.where((d) => d.packId == null).toList();
+
+  List<LibraryDocument> documentsInPack(String packId) =>
+      _documents.where((d) => d.packId == packId).toList();
+
   /// Reads the PDF's text and adds it to the library; indexing then runs in
   /// the background. Returns the new document's id.
+  ///
+  /// With [pageLimit], only that many pages from [firstPage] are read; their
+  /// chunks keep the PDF's own page numbers.
   Future<String> addPdf({
     required String path,
     required String fileName,
+    String? title,
+    String? sourceUrl,
+    String? packId,
+    int firstPage = 1,
+    int? pageLimit,
   }) async {
     if (_adding != null) {
       throw const PdfReadException('Wait until the current PDF has been read.');
@@ -212,6 +227,8 @@ class PdfLibraryController extends ChangeNotifier {
     try {
       final pages = await _extractor.extractPages(
         path,
+        firstPage: firstPage,
+        pageLimit: pageLimit,
         onProgress: (done, total) {
           _adding = AddingPdf(
             fileName: fileName,
@@ -221,7 +238,13 @@ class PdfLibraryController extends ChangeNotifier {
           _notify();
         },
       );
-      final chunks = _chunker.chunkPages(pages);
+      final start = pageLimit == null ? 1 : max(1, firstPage);
+      final chunks = _chunker.chunkPages(pages, firstPage: start);
+      final end = start + pages.length - 1;
+      final bookmarks = [
+        for (final bookmark in await _extractor.extractBookmarks(path))
+          if (bookmark.page >= start && bookmark.page <= end) bookmark,
+      ];
       final pagesWithText = pages
           .where((page) => Chunker.cleanPageText(page).length >= 50)
           .length;
@@ -232,40 +255,167 @@ class PdfLibraryController extends ChangeNotifier {
         );
       }
 
-      final document = LibraryDocument(
-        id: _newId(),
-        title: _titleFor(fileName),
-        pageCount: pages.length,
-        chunkCount: chunks.length,
-        addedAt: _clock(),
-        modelId: modelId,
+      return await _addDocument(
+        LibraryDocument(
+          id: _newId(),
+          title: _cleanTitle(title) ?? _titleFor(fileName),
+          pageCount: pages.length,
+          chunkCount: chunks.length,
+          addedAt: _clock(),
+          modelId: modelId,
+          sourceUrl: sourceUrl,
+          packId: packId,
+        ),
+        chunks,
+        bookmarks: bookmarks,
       );
-      try {
-        await _store.saveChunks(document.id, chunks);
-        _vectorCounts[document.id] = 0;
-        _searchable[document.id] = SearchableDocument(
-          document: document,
-          chunks: chunks,
-          vectors: Float32List(0),
-          dimensions: dimensions,
-        );
-        _documents = [document, ..._documents];
-        await _saveDocuments();
-      } on Exception {
-        _documents = _documents.where((d) => d.id != document.id).toList();
-        _searchable.remove(document.id);
-        await _deleteQuietly(document.id);
-        throw const PdfReadException(
-          'There is not enough space on this device to add the PDF.',
-        );
-      }
-      _notify();
-      _startIndexing();
-      return document.id;
     } finally {
       _adding = null;
       _notify();
     }
+  }
+
+  /// Adds a web page's text, split into numbered sections, to the library.
+  Future<String> addWebPage({
+    required String title,
+    required String text,
+    required String sourceUrl,
+    String? packId,
+  }) async {
+    await load();
+    final chunks = _chunker.chunkPages(Chunker.sections(text));
+    if (chunks.isEmpty) {
+      throw const PdfReadException('This page has no text to study from.');
+    }
+    return _addDocument(
+      LibraryDocument(
+        id: _newId(),
+        title:
+            _cleanTitle(title) ?? Uri.tryParse(sourceUrl)?.host ?? 'Web page',
+        pageCount: chunks.last.page,
+        chunkCount: chunks.length,
+        addedAt: _clock(),
+        modelId: modelId,
+        kind: DocumentKind.web,
+        sourceUrl: sourceUrl,
+        packId: packId,
+      ),
+      chunks,
+    );
+  }
+
+  Future<String> _addDocument(
+    LibraryDocument document,
+    List<TextChunk> chunks, {
+    List<PdfBookmark> bookmarks = const [],
+  }) async {
+    try {
+      await _store.saveChunks(document.id, chunks);
+      if (bookmarks.isNotEmpty) {
+        await _store.saveBookmarks(document.id, bookmarks);
+      }
+      _vectorCounts[document.id] = 0;
+      _searchable[document.id] = SearchableDocument(
+        document: document,
+        chunks: chunks,
+        vectors: Float32List(0),
+        dimensions: dimensions,
+      );
+      _documents = [document, ..._documents];
+      await _saveDocuments();
+    } on Exception {
+      _documents = _documents.where((d) => d.id != document.id).toList();
+      _searchable.remove(document.id);
+      await _deleteQuietly(document.id);
+      throw const PdfReadException(
+        'There is not enough space on this device to add the document.',
+      );
+    }
+    _notify();
+    _startIndexing();
+    return document.id;
+  }
+
+  /// The PDF's own table of contents, or none.
+  Future<List<PdfBookmark>> bookmarks(String id) async {
+    try {
+      return await _store.loadBookmarks(id);
+    } on Exception {
+      return const [];
+    }
+  }
+
+  /// Short samples from [parts] even stretches of a document, so an outline
+  /// can be made for a whole book without sending all of it.
+  Future<List<({int firstPage, int lastPage, String text})>> samples(
+    String id, {
+    int parts = 5,
+    int charsPerPart = 2800,
+    int snippetChars = 280,
+  }) async {
+    final document = documentById(id);
+    if (document == null) {
+      return const [];
+    }
+    final chunks = (await _searchableDocument(document)).chunks;
+    if (chunks.isEmpty) {
+      return const [];
+    }
+    final count = min(parts, chunks.length);
+    final result = <({int firstPage, int lastPage, String text})>[];
+    for (var part = 0; part < count; part++) {
+      final from = part * chunks.length ~/ count;
+      final to = (part + 1) * chunks.length ~/ count;
+      final slice = chunks.sublist(from, max(to, from + 1));
+      final perPart = max(1, charsPerPart ~/ snippetChars);
+      final step = max(1, slice.length ~/ perPart);
+      final buffer = StringBuffer();
+      for (
+        var i = 0;
+        i < slice.length && buffer.length < charsPerPart;
+        i += step
+      ) {
+        final text = slice[i].text;
+        final snippet = text.length <= snippetChars
+            ? text
+            : text.substring(0, snippetChars);
+        if (buffer.length + snippet.length + 1 > charsPerPart) {
+          break;
+        }
+        if (buffer.isNotEmpty) {
+          buffer.write('\n');
+        }
+        buffer.write(snippet);
+      }
+      result.add((
+        firstPage: slice.first.page,
+        lastPage: slice.last.page,
+        text: buffer.toString(),
+      ));
+    }
+    return result;
+  }
+
+  /// About the first [maxChars] characters of a document, for outlines.
+  Future<String> excerpt(String id, {int maxChars = 3000}) async {
+    final document = documentById(id);
+    if (document == null) {
+      return '';
+    }
+    final buffer = StringBuffer();
+    for (final chunk in (await _searchableDocument(document)).chunks) {
+      if (buffer.length + chunk.text.length + 1 > maxChars) {
+        if (buffer.isEmpty) {
+          buffer.write(chunk.text.substring(0, maxChars));
+        }
+        break;
+      }
+      if (buffer.isNotEmpty) {
+        buffer.write('\n');
+      }
+      buffer.write(chunk.text);
+    }
+    return buffer.toString();
   }
 
   Future<void> delete(String id) async {
@@ -291,10 +441,13 @@ class PdfLibraryController extends ChangeNotifier {
 
   /// The chunks most similar to [question] in the given documents, or in the
   /// whole library when [documentIds] is null.
+  /// With [firstPage] and [lastPage], only chunks on those pages are found.
   Future<List<SearchHit>> search(
     String question, {
     Set<String>? documentIds,
     int topK = 6,
+    int? firstPage,
+    int? lastPage,
   }) async {
     final embedder = await _openSharedEmbedder();
     final query = await embedder.embedQuery(question);
@@ -304,7 +457,16 @@ class PdfLibraryController extends ChangeNotifier {
         documents.add(await _searchableDocument(document));
       }
     }
-    return searchDocuments(query, documents, topK: topK);
+    return searchDocuments(
+      query,
+      documents,
+      topK: topK,
+      include: firstPage == null && lastPage == null
+          ? null
+          : (chunk) =>
+                chunk.page >= (firstPage ?? 1) &&
+                chunk.page <= (lastPage ?? chunk.page),
+    );
   }
 
   void _startIndexing() {
@@ -417,6 +579,14 @@ class PdfLibraryController extends ChangeNotifier {
   String _newId() =>
       '${_clock().microsecondsSinceEpoch.toRadixString(36)}-'
       '${_random.nextInt(1 << 30).toRadixString(36)}';
+
+  static String? _cleanTitle(String? title) {
+    final cleaned = title?.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned == null || cleaned.isEmpty) {
+      return null;
+    }
+    return cleaned.length <= 200 ? cleaned : cleaned.substring(0, 200);
+  }
 
   static String _titleFor(String fileName) {
     final name = fileName.split(RegExp(r'[\\/]')).last;

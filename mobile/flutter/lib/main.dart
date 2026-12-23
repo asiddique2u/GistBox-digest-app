@@ -10,7 +10,11 @@ import 'package:gistbox_mobile/rag/embedding_model_files.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/rag/pdf_library_store.dart';
 import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
+import 'package:gistbox_mobile/study/study_api.dart';
+import 'package:gistbox_mobile/study/study_controller.dart';
+import 'package:gistbox_mobile/study/study_pack_store.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +30,12 @@ void main() {
 
   final client = http.Client();
   final api = GistBoxApi(baseUrl: apiBaseUrl, client: client);
+  final chat = GistBoxChatApi(baseUrl: apiBaseUrl, client: client);
+  final library = PdfLibraryController(
+    store: FilePdfLibraryStore(),
+    extractor: const PdfrxTextExtractor(),
+    modelFiles: EmbeddingModelStore(client: client),
+  );
   runApp(
     GistBoxApp(
       digestRepository: api,
@@ -34,12 +44,18 @@ void main() {
         store: JsonNewsGroupStore(),
         digestRepository: api,
       ),
-      pdfLibrary: PdfLibraryController(
-        store: FilePdfLibraryStore(),
-        extractor: const PdfrxTextExtractor(),
-        modelFiles: EmbeddingModelStore(client: client),
+      pdfLibrary: library,
+      chatRepository: chat,
+      study: StudyController(
+        store: FileStudyPackStore(),
+        library: library,
+        api: GistBoxStudyApi(baseUrl: apiBaseUrl, client: client),
+        downloader: HttpPdfDownloader(
+          client: client,
+          temporaryDirectory: getTemporaryDirectory,
+        ),
+        chat: chat,
       ),
-      chatRepository: GistBoxChatApi(baseUrl: apiBaseUrl, client: client),
     ),
   );
 }

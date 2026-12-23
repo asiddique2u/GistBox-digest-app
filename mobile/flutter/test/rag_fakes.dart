@@ -61,31 +61,53 @@ class FakeLibraryStore implements PdfLibraryStore {
     return all;
   }
 
+  final bookmarks = <String, List<PdfBookmark>>{};
+
   @override
   Future<void> deleteDocument(String documentId) async {
     chunks.remove(documentId);
     vectors.remove(documentId);
+    bookmarks.remove(documentId);
   }
+
+  @override
+  Future<void> saveBookmarks(
+    String documentId,
+    List<PdfBookmark> bookmarks,
+  ) async => this.bookmarks[documentId] = List.of(bookmarks);
+
+  @override
+  Future<List<PdfBookmark>> loadBookmarks(String documentId) async =>
+      bookmarks[documentId] ?? const [];
 }
 
 class FakeExtractor implements PdfTextExtractor {
   FakeExtractor(this.pages);
 
   List<String> pages;
+  List<PdfBookmark> bookmarks = const [];
   PdfReadException? error;
+
+  @override
+  Future<List<PdfBookmark>> extractBookmarks(String path) async => bookmarks;
 
   @override
   Future<List<String>> extractPages(
     String path, {
     void Function(int donePages, int totalPages)? onProgress,
+    int firstPage = 1,
+    int? pageLimit,
   }) async {
     if (error != null) {
       throw error!;
     }
-    for (var i = 0; i < pages.length; i++) {
-      onProgress?.call(i + 1, pages.length);
+    final selected = pageLimit == null
+        ? pages
+        : pages.skip(firstPage - 1).take(pageLimit).toList();
+    for (var i = 0; i < selected.length; i++) {
+      onProgress?.call(i + 1, selected.length);
     }
-    return pages;
+    return selected;
   }
 }
 
@@ -190,6 +212,7 @@ class FakeChatRepository implements ChatRepository {
   final questions = <String>[];
   final sentPassages = <List<ChatPassage>>[];
   final sentHistory = <List<ChatTurn>>[];
+  final modes = <String>[];
   int wakeUps = 0;
 
   @override
@@ -197,7 +220,9 @@ class FakeChatRepository implements ChatRepository {
     required String question,
     required List<ChatPassage> passages,
     List<ChatTurn> history = const [],
+    String mode = 'answer',
   }) async* {
+    modes.add(mode);
     questions.add(question);
     sentPassages.add(passages);
     sentHistory.add(history);

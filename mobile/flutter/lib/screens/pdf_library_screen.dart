@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -6,6 +7,10 @@ import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/rag/pdf_library_store.dart';
 import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:gistbox_mobile/screens/pdf_chat_screen.dart';
+import 'package:gistbox_mobile/screens/study/study_pack_screen.dart';
+import 'package:gistbox_mobile/screens/study/study_packs_screen.dart';
+import 'package:gistbox_mobile/study/pdf_picking.dart';
+import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/widgets/time_ago.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -15,10 +20,73 @@ class PdfLibraryScreen extends StatelessWidget {
     super.key,
     required this.library,
     required this.chatRepository,
+    this.study,
+    this.pickFiles = pickPdfs,
   });
 
   final PdfLibraryController library;
   final ChatRepository chatRepository;
+
+  /// Gives each PDF a contents list with lessons and quizzes, when set.
+  final StudyController? study;
+  final PdfPicker pickFiles;
+
+  Future<void> _openContents(
+    BuildContext context,
+    StudyController study,
+    LibraryDocument document,
+  ) async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    var packId = study.packForDocument(document.id)?.id;
+    if (packId == null) {
+      // Bookmarks make this instant; an AI contents list takes a few
+      // seconds, so the student sees what is happening.
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => PopScope(
+            canPop: false,
+            child: ListenableBuilder(
+              listenable: study,
+              builder: (_, _) => AlertDialog(
+                content: Row(
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: Text(study.buildStep ?? 'Reading the contents'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      try {
+        packId = await study.studyDocument(document.id);
+      } on StudyException catch (error) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      } finally {
+        navigator.pop();
+      }
+    }
+    if (packId == null) {
+      return;
+    }
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => StudyPackScreen(
+          study: study,
+          packId: packId!,
+          chatRepository: chatRepository,
+          pickFiles: pickFiles,
+        ),
+      ),
+    );
+  }
 
   void _openChat(BuildContext context, {String? documentId}) =>
       Navigator.of(context).push(
@@ -82,8 +150,8 @@ class PdfLibraryScreen extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Remove this PDF?'),
         content: Text(
-          '“${document.title}” and its search index will be removed from this '
-          'phone.',
+          '“${document.title}”, its search index and any contents, lesson '
+          'and quiz progress will be removed from this phone.',
         ),
         actions: [
           TextButton(
@@ -98,6 +166,7 @@ class PdfLibraryScreen extends StatelessWidget {
       ),
     );
     if (shouldDelete == true) {
+      await study?.forgetDocument(document.id);
       await library.delete(document.id);
     }
   }
@@ -106,7 +175,7 @@ class PdfLibraryScreen extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: library,
     builder: (context, _) {
-      final documents = library.documents;
+      final documents = library.askDocuments;
       final searchable = documents
           .where((d) => library.indexedChunks(d.id) > 0)
           .length;
@@ -152,6 +221,9 @@ class PdfLibraryScreen extends StatelessWidget {
                       document: document,
                       onOpen: () => _openChat(context, documentId: document.id),
                       onDelete: () => _confirmDelete(context, document),
+                      onContents: study == null
+                          ? null
+                          : () => _openContents(context, study!, document),
                     ),
                 ],
               ),
@@ -264,12 +336,14 @@ class _DocumentTile extends StatelessWidget {
     required this.document,
     required this.onOpen,
     required this.onDelete,
+    this.onContents,
   });
 
   final PdfLibraryController library;
   final LibraryDocument document;
   final VoidCallback onOpen;
   final VoidCallback onDelete;
+  final VoidCallback? onContents;
 
   @override
   Widget build(BuildContext context) {
@@ -333,10 +407,22 @@ class _DocumentTile extends StatelessWidget {
             : indexed > 0
             ? onOpen
             : null,
-        trailing: IconButton(
-          tooltip: 'Remove',
-          icon: const Icon(Icons.delete_outline),
-          onPressed: onDelete,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (onContents != null)
+              IconButton(
+                tooltip: 'Contents & quiz',
+                icon: const Icon(Icons.toc),
+                // Topics are found by search, so the PDF must be indexed.
+                onPressed: ready && error == null ? onContents : null,
+              ),
+            IconButton(
+              tooltip: 'Remove',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: onDelete,
+            ),
+          ],
         ),
       ),
     );

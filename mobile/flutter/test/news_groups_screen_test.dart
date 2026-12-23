@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'news_group_fakes.dart';
 import 'rag_fakes.dart';
+import 'study_fakes.dart';
 
 void main() {
   late FakeNewsGroupStore store;
@@ -30,6 +31,7 @@ void main() {
         ),
         pdfLibrary: fakeLibrary(),
         chatRepository: FakeChatRepository(),
+        study: fakeStudy(),
       ),
     );
     await tester.tap(find.text('News'));

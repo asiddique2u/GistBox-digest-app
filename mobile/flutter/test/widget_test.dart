@@ -8,6 +8,7 @@ import 'package:gistbox_mobile/models/digest_record.dart';
 
 import 'news_group_fakes.dart';
 import 'rag_fakes.dart';
+import 'study_fakes.dart';
 
 void main() {
   testWidgets('creates and saves a digest for a valid study link', (
@@ -22,6 +23,7 @@ void main() {
         newsGroups: _noNewsGroups(),
         pdfLibrary: fakeLibrary(),
         chatRepository: FakeChatRepository(),
+        study: fakeStudy(),
       ),
     );
 
@@ -46,6 +48,7 @@ void main() {
         newsGroups: _noNewsGroups(),
         pdfLibrary: fakeLibrary(),
         chatRepository: FakeChatRepository(),
+        study: fakeStudy(),
       ),
     );
 
@@ -78,6 +81,7 @@ void main() {
         newsGroups: _noNewsGroups(),
         pdfLibrary: fakeLibrary(),
         chatRepository: FakeChatRepository(),
+        study: fakeStudy(),
       ),
     );
 

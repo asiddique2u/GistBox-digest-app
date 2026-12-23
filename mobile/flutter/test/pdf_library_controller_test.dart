@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gistbox_mobile/rag/embedding_model_files.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
+import 'package:gistbox_mobile/rag/pdf_library_store.dart';
 import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -171,6 +172,61 @@ void main() {
     await settle(controller);
     expect(controller.indexingError(id), isNull);
     expect(controller.isIndexed(id), isTrue);
+  });
+
+  test('adds a web page as sections that belong to a pack', () async {
+    final controller = library();
+    await controller.load();
+    final text = [
+      for (var i = 0; i < 40; i++)
+        'Paragraph $i explains the topic of section ${i ~/ 10} in plain words.',
+    ].join('\n');
+    final id = await controller.addWebPage(
+      title: '  Cells   explained ',
+      text: text,
+      sourceUrl: 'https://open.example/cells',
+      packId: 'pack-1',
+    );
+    await settle(controller);
+
+    final document = controller.documentById(id)!;
+    expect(document.title, 'Cells explained');
+    expect(document.kind, DocumentKind.web);
+    expect(document.location(2), 'Section 2');
+    expect(document.pageCount, greaterThan(0));
+    expect(controller.askDocuments, isEmpty);
+    expect(controller.documentsInPack('pack-1').single.id, id);
+    expect(store.documents.single.toJson(), containsPair('packId', 'pack-1'));
+    expect(
+      LibraryDocument.fromJson(store.documents.single.toJson()).kind,
+      DocumentKind.web,
+    );
+    expect(
+      await controller.excerpt(id, maxChars: 200),
+      hasLength(lessThanOrEqualTo(200)),
+    );
+  });
+
+  test('reads only part of a long PDF and keeps its page numbers', () async {
+    final controller = library();
+    await controller.load();
+    final id = await controller.addPdf(
+      path: 'x.pdf',
+      fileName: 'Book.pdf',
+      title: 'Biology book',
+      firstPage: 2,
+      pageLimit: 2,
+    );
+    await settle(controller);
+    final document = controller.documentById(id)!;
+    expect(document.title, 'Biology book');
+    expect(document.pageCount, 2);
+    final hits = await controller.search(
+      'cleaning',
+      documentIds: {id},
+      topK: 1,
+    );
+    expect(hits.single.chunk.page, 3);
   });
 
   group('model download', () {

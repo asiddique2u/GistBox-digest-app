@@ -49,11 +49,13 @@ class ChatApiException implements Exception {
 }
 
 abstract interface class ChatRepository {
-  /// The answer as it is written, piece by piece.
+  /// The answer as it is written, piece by piece. With [mode] "lesson",
+  /// [question] names a study topic and the reply teaches it.
   Stream<String> ask({
     required String question,
     required List<ChatPassage> passages,
     List<ChatTurn> history,
+    String mode,
   });
 
   /// Wakes the backend, which sleeps when idle, before the first question.
@@ -102,11 +104,13 @@ class GistBoxChatApi implements ChatRepository {
     required String question,
     required List<ChatPassage> passages,
     List<ChatTurn> history = const [],
+    String mode = 'answer',
   }) async* {
     final request = http.Request('POST', _endpoint('/chat'))
       ..headers['content-type'] = 'application/json'
       ..body = jsonEncode({
         'question': question,
+        if (mode != 'answer') 'mode': mode,
         'passages': [for (final passage in passages) passage.toJson()],
         'history': [for (final turn in history) turn.toJson()],
       });

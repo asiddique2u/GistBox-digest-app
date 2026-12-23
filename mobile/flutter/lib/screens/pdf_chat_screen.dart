@@ -7,19 +7,27 @@ import 'package:gistbox_mobile/rag/vector_search.dart';
 import 'package:gistbox_mobile/widgets/digest_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Questions and answers about one PDF, or the whole library when
-/// [documentId] is null.
+/// Questions and answers about one PDF, a set of documents such as a study
+/// pack, or the whole Ask library when neither is given.
 class PdfChatScreen extends StatefulWidget {
   const PdfChatScreen({
     super.key,
     required this.library,
     required this.chatRepository,
     this.documentId,
+    this.documentIds,
+    this.title,
   });
 
   final PdfLibraryController library;
   final ChatRepository chatRepository;
   final String? documentId;
+  final Set<String>? documentIds;
+  final String? title;
+
+  Set<String> get searchedIds => documentId != null
+      ? {documentId!}
+      : documentIds ?? {for (final d in library.askDocuments) d.id};
 
   @override
   State<PdfChatScreen> createState() => _PdfChatScreenState();
@@ -33,12 +41,11 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
   @override
   void initState() {
     super.initState();
-    final documentId = widget.documentId;
     _chat = ChatController(
-      search: (question, ids) =>
-          widget.library.search(question, documentIds: ids),
+      search: (question, _) =>
+          widget.library.search(question, documentIds: widget.searchedIds),
       repository: widget.chatRepository,
-      documentIds: documentId == null ? null : {documentId},
+      documentIds: widget.searchedIds,
     )..addListener(_scrollToEnd);
     // Wake the backend and load the model while the question is typed.
     unawaited(_chat.wakeUp());
@@ -73,16 +80,15 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
   String get _title {
     final id = widget.documentId;
     if (id == null) {
-      return 'All PDFs';
+      return widget.title ?? 'All PDFs';
     }
     return widget.library.documentById(id)?.title ?? 'PDF';
   }
 
   String? get _indexingNote {
-    final id = widget.documentId;
-    final documents = id == null
-        ? widget.library.documents
-        : [?widget.library.documentById(id)];
+    final documents = [
+      for (final id in widget.searchedIds) ?widget.library.documentById(id),
+    ];
     for (final document in documents) {
       if (!widget.library.isIndexed(document.id)) {
         final through = widget.library.searchablePages(document.id);
@@ -126,7 +132,7 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
                       itemCount: exchanges.length,
                       itemBuilder: (context, index) => _ExchangeView(
                         exchange: exchanges[index],
-                        showDocumentNames: widget.documentId == null,
+                        showDocumentNames: widget.searchedIds.length > 1,
                         onRetry: () => _chat.retry(exchanges[index]),
                       ),
                     ),
@@ -287,9 +293,11 @@ class _ExchangeView extends StatelessWidget {
                       ActionChip(
                         visualDensity: VisualDensity.compact,
                         label: Text(
-                          showDocumentNames
-                              ? '[${i + 1}] ${exchange.sources[i].document.title} · p. ${exchange.sources[i].chunk.page}'
-                              : '[${i + 1}] p. ${exchange.sources[i].chunk.page}',
+                          sourceChipLabel(
+                            i + 1,
+                            exchange.sources[i],
+                            showDocument: showDocumentNames,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                         onPressed: () => _showSource(context, i + 1),
@@ -303,6 +311,19 @@ class _ExchangeView extends StatelessWidget {
       ],
     );
   }
+}
+
+/// "[2] p. 14", or "[2] p. 14 · Biology" when several documents are asked;
+/// the location comes first so a long title cannot hide it.
+String sourceChipLabel(
+  int number,
+  SearchHit hit, {
+  required bool showDocument,
+}) {
+  final location = hit.document.shortLocation(hit.chunk.page);
+  return showDocument
+      ? '[$number] $location · ${hit.document.title}'
+      : '[$number] $location';
 }
 
 class _SourceSheet extends StatelessWidget {
@@ -325,7 +346,7 @@ class _SourceSheet extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '[$number] Page ${hit.chunk.page}',
+                '[$number] ${hit.document.location(hit.chunk.page)}',
                 style: theme.textTheme.titleMedium,
               ),
               Text(hit.document.title, style: theme.textTheme.bodySmall),

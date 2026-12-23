@@ -5,9 +5,11 @@ import 'package:gistbox_mobile/data/json_digest_history_store.dart';
 import 'package:gistbox_mobile/data/news_groups_controller.dart';
 import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
+import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/screens/digest_home_screen.dart';
 import 'package:gistbox_mobile/screens/news_groups_screen.dart';
 import 'package:gistbox_mobile/screens/pdf_library_screen.dart';
+import 'package:gistbox_mobile/screens/study/study_packs_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 class HomeShell extends StatefulWidget {
@@ -18,6 +20,7 @@ class HomeShell extends StatefulWidget {
     required this.newsGroups,
     required this.pdfLibrary,
     required this.chatRepository,
+    required this.study,
   });
 
   final DigestRepository digestRepository;
@@ -25,6 +28,7 @@ class HomeShell extends StatefulWidget {
   final NewsGroupsController newsGroups;
   final PdfLibraryController pdfLibrary;
   final ChatRepository chatRepository;
+  final StudyController study;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -38,6 +42,7 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     unawaited(widget.newsGroups.load());
     unawaited(widget.pdfLibrary.load());
+    unawaited(widget.study.load());
   }
 
   @override
@@ -50,9 +55,14 @@ class _HomeShellState extends State<HomeShell> {
           historyStore: widget.historyStore,
         ),
         NewsGroupsScreen(controller: widget.newsGroups),
+        StudyPacksScreen(
+          study: widget.study,
+          chatRepository: widget.chatRepository,
+        ),
         PdfLibraryScreen(
           library: widget.pdfLibrary,
           chatRepository: widget.chatRepository,
+          study: widget.study,
         ),
       ],
     ),
@@ -71,6 +81,10 @@ class _HomeShellState extends State<HomeShell> {
         NavigationDestination(
           icon: Icon(Icons.newspaper_outlined),
           label: 'News',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.school_outlined),
+          label: 'Study',
         ),
         NavigationDestination(
           icon: Icon(Icons.question_answer_outlined),

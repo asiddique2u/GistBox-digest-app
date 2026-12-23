@@ -45,9 +45,37 @@ class Chunker {
   // CJK (。！？).
   static final _sentenceEnd = RegExp(r'(?<=[.!?;:؟۔।॥。！？])\s+', unicode: true);
 
-  List<TextChunk> chunkPages(List<String> pages) => [
-    for (var i = 0; i < pages.length; i++) ...chunkPage(i + 1, pages[i]),
+  /// Chunks of [pages], numbered from [firstPage].
+  List<TextChunk> chunkPages(List<String> pages, {int firstPage = 1}) => [
+    for (var i = 0; i < pages.length; i++)
+      ...chunkPage(firstPage + i, pages[i]),
   ];
+
+  /// Splits a web page's text into sections of about [sectionChars] at
+  /// paragraph breaks, so it can be chunked and cited like pages.
+  static List<String> sections(String text, {int sectionChars = 3000}) {
+    final sections = <String>[];
+    var current = StringBuffer();
+    for (final paragraph in text.split('\n')) {
+      final trimmed = paragraph.trim();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      if (current.isNotEmpty &&
+          current.length + trimmed.length + 1 > sectionChars) {
+        sections.add(current.toString());
+        current = StringBuffer();
+      }
+      if (current.isNotEmpty) {
+        current.write('\n');
+      }
+      current.write(trimmed);
+    }
+    if (current.isNotEmpty) {
+      sections.add(current.toString());
+    }
+    return sections;
+  }
 
   List<TextChunk> chunkPage(int page, String rawText) {
     final text = cleanPageText(rawText);

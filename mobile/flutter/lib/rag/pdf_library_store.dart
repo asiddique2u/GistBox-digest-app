@@ -3,10 +3,19 @@ import 'dart:typed_data';
 
 import 'package:gistbox_mobile/data/json_file.dart';
 import 'package:gistbox_mobile/rag/chunker.dart';
+import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// A PDF in the on-device library. Its text lives in chunks, and its vectors
-/// in a file next to them; the original PDF is not kept.
+/// Where a library document's text came from.
+enum DocumentKind {
+  pdf,
+
+  /// A web page, stored as numbered sections instead of pages.
+  web,
+}
+
+/// A PDF or web page in the on-device library. Its text lives in chunks, and
+/// its vectors in a file next to them; the original file is not kept.
 class LibraryDocument {
   const LibraryDocument({
     required this.id,
@@ -15,6 +24,9 @@ class LibraryDocument {
     required this.chunkCount,
     required this.addedAt,
     required this.modelId,
+    this.kind = DocumentKind.pdf,
+    this.sourceUrl,
+    this.packId,
   });
 
   factory LibraryDocument.fromJson(Map<String, Object?> json) {
@@ -24,13 +36,19 @@ class LibraryDocument {
     final chunkCount = json['chunkCount'];
     final addedAt = json['addedAt'];
     final modelId = json['modelId'];
+    final kind = json['kind'] ?? 'pdf';
+    final sourceUrl = json['sourceUrl'];
+    final packId = json['packId'];
     if (id is! String ||
         !_validId.hasMatch(id) ||
         title is! String ||
         pageCount is! int ||
         chunkCount is! int ||
         addedAt is! String ||
-        modelId is! String) {
+        modelId is! String ||
+        kind is! String ||
+        (sourceUrl != null && sourceUrl is! String) ||
+        (packId != null && (packId is! String || !_validId.hasMatch(packId)))) {
       throw const FormatException('A saved document is not valid.');
     }
     final parsedDate = DateTime.tryParse(addedAt);
@@ -44,10 +62,15 @@ class LibraryDocument {
       chunkCount: chunkCount,
       addedAt: parsedDate,
       modelId: modelId,
+      kind: kind == 'web' ? DocumentKind.web : DocumentKind.pdf,
+      sourceUrl: sourceUrl as String?,
+      packId: packId as String?,
     );
   }
 
   static final _validId = RegExp(r'^[a-z0-9-]{1,64}$');
+
+  static bool isValidId(String id) => _validId.hasMatch(id);
 
   final String id;
   final String title;
@@ -58,6 +81,22 @@ class LibraryDocument {
   /// The embedding model the vectors were made with. Vectors from another
   /// model cannot be compared with this one's.
   final String modelId;
+  final DocumentKind kind;
+
+  /// The link the document was collected from, for study-pack sources.
+  final String? sourceUrl;
+
+  /// The study pack the document belongs to. Such documents are shown in
+  /// their pack, not in the Ask library.
+  final String? packId;
+
+  /// "p. 4" for a PDF page, "§4" for a section of a web page.
+  String shortLocation(int page) =>
+      kind == DocumentKind.web ? '§$page' : 'p. $page';
+
+  /// "Page 4", or "Section 4" for a web page.
+  String location(int page) =>
+      kind == DocumentKind.web ? 'Section $page' : 'Page $page';
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -66,6 +105,9 @@ class LibraryDocument {
     'chunkCount': chunkCount,
     'addedAt': addedAt.toUtc().toIso8601String(),
     'modelId': modelId,
+    if (kind != DocumentKind.pdf) 'kind': kind.name,
+    'sourceUrl': ?sourceUrl,
+    'packId': ?packId,
   };
 }
 
@@ -88,6 +130,11 @@ abstract interface class PdfLibraryStore {
   Future<Float32List> loadVectors(String documentId, int dimensions);
 
   Future<void> deleteDocument(String documentId);
+
+  Future<void> saveBookmarks(String documentId, List<PdfBookmark> bookmarks);
+
+  /// The saved bookmarks, or none for documents added without them.
+  Future<List<PdfBookmark>> loadBookmarks(String documentId);
 }
 
 class FilePdfLibraryStore implements PdfLibraryStore {
@@ -222,6 +269,31 @@ class FilePdfLibraryStore implements PdfLibraryStore {
       vectors[i] = data.getFloat32(i * 4, Endian.little);
     }
     return vectors;
+  }
+
+  @override
+  Future<void> saveBookmarks(
+    String documentId,
+    List<PdfBookmark> bookmarks,
+  ) async =>
+      JsonFile(File(await _documentPath(documentId, 'bookmarks.json'))).write({
+        'version': _schemaVersion,
+        'bookmarks': [for (final bookmark in bookmarks) bookmark.toJson()],
+      });
+
+  @override
+  Future<List<PdfBookmark>> loadBookmarks(String documentId) async {
+    final decoded = await JsonFile(
+      File(await _documentPath(documentId, 'bookmarks.json')),
+    ).read();
+    if (decoded is! Map<String, Object?> ||
+        decoded['bookmarks'] is! List<Object?>) {
+      return const [];
+    }
+    return [
+      for (final bookmark in decoded['bookmarks']! as List<Object?>)
+        if (bookmark is Map<String, Object?>) PdfBookmark.fromJson(bookmark),
+    ];
   }
 
   @override

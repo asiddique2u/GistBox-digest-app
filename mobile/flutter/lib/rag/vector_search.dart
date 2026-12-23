@@ -53,6 +53,7 @@ List<SearchHit> searchDocuments(
   Float32List query,
   Iterable<SearchableDocument> documents, {
   int topK = 6,
+  bool Function(TextChunk chunk)? include,
 }) {
   final hits = <SearchHit>[];
   for (final searchable in documents) {
@@ -65,6 +66,9 @@ List<SearchHit> searchDocuments(
         ? searchable.searchableCount
         : searchable.chunks.length;
     for (var row = 0; row < count; row++) {
+      if (include != null && !include(searchable.chunks[row])) {
+        continue;
+      }
       final offset = row * dimensions;
       var score = 0.0;
       for (var d = 0; d < dimensions; d++) {
