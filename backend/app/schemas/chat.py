@@ -26,6 +26,8 @@ class ChatTurn(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    # "lesson" teaches the topic named in the question instead of answering it.
+    mode: Literal["answer", "lesson"] = "answer"
     passages: list[ChatPassage] = Field(default_factory=list, max_length=MAX_PASSAGES)
     history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
 

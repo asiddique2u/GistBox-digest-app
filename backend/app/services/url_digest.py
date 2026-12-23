@@ -47,7 +47,9 @@ class URLFetchError(RuntimeError):
 
 
 class UnsupportedContentType(RuntimeError):
-    pass
+    def __init__(self, message: str, content_type: str = "") -> None:
+        super().__init__(message)
+        self.content_type = content_type
 
 
 class ContentTooLarge(RuntimeError):
@@ -104,7 +106,7 @@ def _validate_public_url(url: str) -> tuple[str, int]:
     return hostname, request_port
 
 
-def _download_html(url: str) -> str:
+def _download_html(url: str, max_bytes: int = MAX_HTML_BYTES) -> str:
     current_url = url
     headers = {
         "User-Agent": "GistBox/1.0",
@@ -140,19 +142,21 @@ def _download_html(url: str) -> str:
                     content_type = response.headers.get(
                         "content-type", ""
                     ).split(";")[0]
-                    if content_type.strip().lower() not in {
+                    content_type = content_type.strip().lower()
+                    if content_type not in {
                         "text/html",
                         "application/xhtml+xml",
                     }:
                         raise UnsupportedContentType(
-                            "The URL must point to an HTML page"
+                            "The URL must point to an HTML page", content_type
                         )
 
                     body = bytearray()
                     for chunk in response.iter_bytes():
-                        if len(body) + len(chunk) > MAX_HTML_BYTES:
+                        if len(body) + len(chunk) > max_bytes:
                             raise ContentTooLarge(
-                                "The HTML page exceeds the 2 MB limit"
+                                "The HTML page exceeds the "
+                                f"{max_bytes // (1024 * 1024)} MB limit"
                             )
                         body.extend(chunk)
                     try:

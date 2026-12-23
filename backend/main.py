@@ -12,9 +12,26 @@ from starlette.datastructures import UploadFile
 
 from app.agent.digest_models import DigestDetailLevel
 from app.agent.qa import ChatAgent, ChatUnavailableError
+from app.agent.research import (
+    ResearchAgent,
+    ResearchFailedError,
+    ResearchUnavailableError,
+)
+from app.agent.study import StudyAgent, StudyUnavailableError
 from app.schemas.chat import ChatRequest
 from app.schemas.digest import DigestRequest, DigestResponse
+from app.schemas.study import (
+    ExtractRequest,
+    ExtractResponse,
+    OutlineRequest,
+    OutlineResponse,
+    QuizRequest,
+    QuizResponse,
+    ResearchRequest,
+    ResearchResponse,
+)
 from app.services.content_digest import DigestGenerationError
+from app.services.page_extract import PageIsPdf, extract_page_text
 from app.services.pdf_digest import (
     MAX_PDF_SIZE_MB,
     MAX_REQUEST_BODY_BYTES,
@@ -273,6 +290,7 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             request.question,
             request.passages,
             request.history,
+            request.mode,
         )
     except ChatUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -282,3 +300,116 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+# Web search is the one costly call, so it has a daily limit per client.
+research_client_limiter = SlidingWindowLimiter(limit=10, window_seconds=86_400)
+research_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=86_400)
+outline_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=3_600)
+extract_client_limiter = SlidingWindowLimiter(limit=120, window_seconds=3_600)
+quiz_client_limiter = SlidingWindowLimiter(limit=40, window_seconds=3_600)
+study_total_limiter = SlidingWindowLimiter(limit=2_000, window_seconds=3_600)
+
+
+def _check_limits(
+    http_request: Request,
+    client_limiter: SlidingWindowLimiter,
+    total_limiter: SlidingWindowLimiter,
+    message: str,
+) -> None:
+    if not client_limiter.allow(_client_key(http_request)):
+        raise HTTPException(status_code=429, detail=message)
+    if not total_limiter.allow("all"):
+        raise HTTPException(
+            status_code=429, detail="GistBox is busy. Try again in a minute."
+        )
+
+
+@app.post("/research", response_model=ResearchResponse)
+async def research(request: ResearchRequest, http_request: Request) -> ResearchResponse:
+    """Searches the web for a study outline and sources. Nothing is stored."""
+    _check_limits(
+        http_request,
+        research_client_limiter,
+        research_total_limiter,
+        "You have used today's web searches. Try again tomorrow, or build a "
+        "pack from your own files.",
+    )
+    try:
+        agent = ResearchAgent()
+        return await run_in_threadpool(
+            agent.research, request.topic, request.level, request.documents
+        )
+    except ResearchUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ResearchFailedError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/outline", response_model=OutlineResponse)
+async def outline(request: OutlineRequest, http_request: Request) -> OutlineResponse:
+    """Makes a study outline from the start of the student's own files."""
+    _check_limits(
+        http_request,
+        outline_client_limiter,
+        study_total_limiter,
+        "Too many study packs at once. Wait a few minutes and try again.",
+    )
+    try:
+        topics = await run_in_threadpool(
+            StudyAgent().outline, request.topic, request.level, request.documents
+        )
+    except StudyUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return OutlineResponse(outline=topics)
+
+
+@app.post("/extract", response_model=ExtractResponse)
+async def extract(request: ExtractRequest, http_request: Request) -> ExtractResponse:
+    """Returns the main text of one web page, for the phone to store."""
+    _check_limits(
+        http_request,
+        extract_client_limiter,
+        study_total_limiter,
+        "Too many pages at once. Wait a few minutes and try again.",
+    )
+    url = str(request.url)
+    try:
+        page = await run_in_threadpool(extract_page_text, url)
+    except PageIsPdf:
+        return ExtractResponse(url=url, kind="pdf")
+    except UnsafeURL as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UnsupportedContentType as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except ContentTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ContentExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except URLFetchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ExtractResponse(url=page.url, kind="web", title=page.title, text=page.text)
+
+
+@app.post("/quiz", response_model=QuizResponse)
+async def quiz(request: QuizRequest, http_request: Request) -> QuizResponse:
+    """Writes multiple-choice questions from passages the phone found."""
+    _check_limits(
+        http_request,
+        quiz_client_limiter,
+        study_total_limiter,
+        "Too many new questions at once. Practise the saved ones, or wait a "
+        "few minutes.",
+    )
+    try:
+        questions = await run_in_threadpool(
+            StudyAgent().quiz,
+            request.topic,
+            request.level,
+            request.passages,
+            request.count,
+            request.avoid,
+        )
+    except StudyUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return QuizResponse(questions=questions)
