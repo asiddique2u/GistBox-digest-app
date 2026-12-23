@@ -91,8 +91,16 @@ class ResearchResponse(BaseModel):
     sources: list[ResearchSource] = Field(max_length=MAX_RESEARCH_SOURCES)
 
 
+# Pages the phone downloads arrive with scripts and styles removed.
+MAX_EXTRACT_HTML_CHARS = 2_000_000
+
+
 class ExtractRequest(BaseModel):
+    """A page to read. With html, the phone already downloaded the page
+    (many sites refuse cloud servers), and the server only reads its text."""
+
     url: HttpUrl
+    html: str | None = Field(default=None, max_length=MAX_EXTRACT_HTML_CHARS)
 
 
 class ExtractResponse(BaseModel):

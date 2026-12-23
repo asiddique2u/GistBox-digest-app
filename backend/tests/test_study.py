@@ -29,6 +29,7 @@ from app.agent.study import (
 )
 from app.schemas.chat import ChatPassage
 from app.schemas.study import (
+    MAX_EXTRACT_HTML_CHARS,
     DocumentHint,
     OutlineTopic,
     QuizQuestion,
@@ -351,6 +352,14 @@ class PageExtractTests(unittest.TestCase):
         with self.assertRaises(ContentExtractionError):
             self.extract("<html><body><p>Too short to study from, sadly.</p></body></html>")
 
+    def test_reads_html_the_phone_sent_without_downloading(self) -> None:
+        with patch.object(page_extract, "_validate_public_url", return_value=("example.org", 443)), patch.object(
+            page_extract, "_download_html", side_effect=AssertionError("must not download")
+        ):
+            page = extract_page_text("https://example.org/cells", self.article)
+        self.assertEqual(page.title, "Cells")
+        self.assertIn("basic unit of life", page.text)
+
     def test_rejects_videos(self) -> None:
         with patch.object(page_extract, "_validate_public_url", return_value=("youtu.be", 443)):
             with self.assertRaises(UnsupportedContentType):
@@ -416,6 +425,15 @@ class StudyEndpointTests(unittest.TestCase):
         with patch.object(main, "extract_page_text", side_effect=PageIsPdf("pdf")):
             body = client.post("/extract", json={"url": "https://example.org/a.pdf"}).json()
         self.assertEqual((body["kind"], body["text"]), ("pdf", ""))
+
+    def test_extract_passes_on_html_from_the_phone(self) -> None:
+        page = page_extract.PageText(url="https://example.org/a", title="A", text="Body")
+        with patch.object(main, "extract_page_text", return_value=page) as extract:
+            client.post("/extract", json={"url": "https://example.org/a", "html": "<p>Hi</p>"})
+        extract.assert_called_once_with("https://example.org/a", "<p>Hi</p>")
+        too_big = "x" * (MAX_EXTRACT_HTML_CHARS + 1)
+        response = client.post("/extract", json={"url": "https://example.org/a", "html": too_big})
+        self.assertEqual(response.status_code, 422)
 
     def test_extract_maps_errors(self) -> None:
         with patch.object(main, "extract_page_text", side_effect=ContentExtractionError("blocked")):

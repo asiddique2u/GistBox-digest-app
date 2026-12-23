@@ -59,16 +59,19 @@ def is_blocked_page(text: str) -> bool:
     return any(phrase in lowered for phrase in BLOCKED_PAGE_PHRASES)
 
 
-def extract_page_text(url: str) -> PageText:
+def extract_page_text(url: str, html: str | None = None) -> PageText:
+    """Reads a page's main text. Pass html when the phone already downloaded
+    the page; the URL is then only used for titles and relative links."""
     hostname, _ = _validate_public_url(url)
     if hostname in YOUTUBE_HOSTS:
         raise UnsupportedContentType("Videos can't be added to a study pack")
-    try:
-        html = _download_html(url, max_bytes=MAX_STUDY_HTML_BYTES)
-    except UnsupportedContentType as exc:
-        if exc.content_type in PDF_CONTENT_TYPES:
-            raise PageIsPdf("The URL points to a PDF") from exc
-        raise
+    if html is None:
+        try:
+            html = _download_html(url, max_bytes=MAX_STUDY_HTML_BYTES)
+        except UnsupportedContentType as exc:
+            if exc.content_type in PDF_CONTENT_TYPES:
+                raise PageIsPdf("The URL points to a PDF") from exc
+            raise
 
     text = trafilatura.extract(
         html,
