@@ -64,6 +64,7 @@ class FakeStudyRepository implements StudyRepository {
   ];
   final pages = <String, ExtractedPage>{};
   StudyApiException? researchError;
+  String? researchNotice;
   StudyApiException? quizError;
   List<QuizDraft>? quizDrafts;
 
@@ -83,7 +84,11 @@ class FakeStudyRepository implements StudyRepository {
     if (researchError != null) {
       throw researchError!;
     }
-    return ResearchResult(outline: outlineTopics, sources: found);
+    return ResearchResult(
+      outline: outlineTopics,
+      sources: found,
+      notice: researchNotice,
+    );
   }
 
   @override

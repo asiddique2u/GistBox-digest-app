@@ -44,6 +44,7 @@ void main() {
             },
             {'url': 42},
           ],
+          'notice': 'Reduced search: limit used up.',
         });
       });
 
@@ -61,6 +62,24 @@ void main() {
       expect(result.outline.single.title, 'Light');
       expect(result.sources.single.isPdf, isTrue);
       expect(result.sources.single.topicIds, ['t1']);
+      expect(result.notice, 'Reduced search: limit used up.');
+    });
+
+    test('research without a notice has none', () async {
+      final api = _api(
+        (_) async => _json({
+          'outline': [
+            {'id': 't1', 'title': 'Light', 'summary': ''},
+          ],
+          'sources': <Object?>[],
+          'notice': null,
+        }),
+      );
+      final result = await api.research(
+        topic: 'Photosynthesis',
+        level: StudyLevel.school,
+      );
+      expect(result.notice, isNull);
     });
 
     test('shows the server message on errors', () async {

@@ -44,10 +44,18 @@ class FoundSource {
 }
 
 class ResearchResult {
-  const ResearchResult({required this.outline, required this.sources});
+  const ResearchResult({
+    required this.outline,
+    required this.sources,
+    this.notice,
+  });
 
   final List<StudyTopic> outline;
   final List<FoundSource> sources;
+
+  /// Set when the server could not run a live web search and an AI model
+  /// suggested the sources instead.
+  final String? notice;
 }
 
 /// A web page's text, or [isPdf] when the link turned out to be a PDF.
@@ -235,7 +243,12 @@ class GistBoxStudyApi implements StudyRepository {
         }
       }
     }
-    return ResearchResult(outline: _outline(body['outline']), sources: sources);
+    final notice = body['notice'];
+    return ResearchResult(
+      outline: _outline(body['outline']),
+      sources: sources,
+      notice: notice is String && notice.trim().isNotEmpty ? notice : null,
+    );
   }
 
   @override

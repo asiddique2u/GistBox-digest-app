@@ -55,6 +55,32 @@ void main() {
       expect(setup.store.saved, contains(id));
     });
 
+    test('keeps the reduced-search notice with the pack', () async {
+      final setup = StudySetup();
+      setup.api.researchNotice = 'Reduced search: limit used up.';
+      final id = await setup.controller.createPack(
+        topic: 'Photosynthesis',
+        level: StudyLevel.school,
+        searchWeb: true,
+      );
+      final pack = setup.controller.packById(id)!;
+      expect(pack.notice, 'Reduced search: limit used up.');
+      final copy = StudyPack.fromJson(pack.toJson());
+      expect(copy.notice, 'Reduced search: limit used up.');
+    });
+
+    test('a normal search has no notice', () async {
+      final setup = StudySetup();
+      final id = await setup.controller.createPack(
+        topic: 'Photosynthesis',
+        level: StudyLevel.school,
+        searchWeb: true,
+      );
+      final pack = setup.controller.packById(id)!;
+      expect(pack.notice, isNull);
+      expect(pack.toJson().containsKey('notice'), isFalse);
+    });
+
     test('ticks only the first sources and keeps the rest as spares', () async {
       final setup = StudySetup();
       setup.api.found = [

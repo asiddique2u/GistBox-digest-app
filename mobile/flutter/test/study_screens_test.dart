@@ -46,6 +46,34 @@ Future<String> _readyPack(WidgetTester tester, StudySetup setup) async {
 }
 
 void main() {
+  testWidgets('shows the reduced-search notice on the pack', (tester) async {
+    final setup = StudySetup();
+    setup.api.researchNotice = 'Reduced search: limit used up.';
+    await tester.runAsync(setup.controller.load);
+    await tester.pumpWidget(
+      _app(
+        StudyPacksScreen(
+          study: setup.controller,
+          chatRepository: setup.chat,
+          pickFiles: _noFiles,
+          clock: setup.clock,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('New study pack'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Photosynthesis');
+    await tester.tap(find.text('School'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Build study pack'));
+    await tester.tap(find.text('Build study pack'));
+    await _settle(tester);
+
+    expect(find.text('Choose sources'), findsOneWidget);
+    expect(find.text('Reduced search: limit used up.'), findsOneWidget);
+  });
+
   testWidgets('builds a pack, chooses sources and shows the study plan', (
     tester,
   ) async {

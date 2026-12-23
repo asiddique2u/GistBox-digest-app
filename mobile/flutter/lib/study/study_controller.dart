@@ -195,6 +195,7 @@ class StudyController extends ChangeNotifier {
 
       final List<StudyTopic> outline;
       var found = const <FoundSource>[];
+      String? notice;
       if (searchWeb) {
         _setStep('Searching the web for sources');
         final result = await _api.research(
@@ -204,6 +205,7 @@ class StudyController extends ChangeNotifier {
         );
         outline = result.outline;
         found = result.sources;
+        notice = result.notice;
       } else {
         _setStep('Making a study plan from your files');
         outline = await _api.outline(
@@ -220,6 +222,7 @@ class StudyController extends ChangeNotifier {
         createdAt: _clock(),
         outline: outline,
         status: found.isEmpty ? PackStatus.ready : PackStatus.choosingSources,
+        notice: notice,
         sources: [
           ...uploads,
           for (var i = 0; i < found.length; i++)

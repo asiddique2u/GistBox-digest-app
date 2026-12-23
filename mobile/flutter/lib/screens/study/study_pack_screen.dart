@@ -160,6 +160,7 @@ class StudyPackScreen extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
             SearchModelCard(library: study.library),
+            if (pack.notice != null) _NoticeCard(text: pack.notice!),
             if (choosing)
               _ChooseSources(study: study, pack: pack)
             else ...[
@@ -355,6 +356,43 @@ class _CollectionStatus extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(text),
+    );
+  }
+}
+
+/// Says the sources were found without a live web search, so the student
+/// knows why some may be missing or not open.
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.secondaryContainer,
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline,
+              color: theme.colorScheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(color: theme.colorScheme.onSecondaryContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

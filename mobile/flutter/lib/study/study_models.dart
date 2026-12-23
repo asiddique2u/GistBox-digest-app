@@ -385,6 +385,7 @@ class StudyPack {
     required this.outline,
     required this.sources,
     this.status = PackStatus.ready,
+    this.notice,
     Map<String, SavedLesson>? lessons,
     List<QuizItem>? questions,
     Map<String, TopicProgress>? progress,
@@ -403,6 +404,7 @@ class StudyPack {
       status: json['status'] == PackStatus.choosingSources.name
           ? PackStatus.choosingSources
           : PackStatus.ready,
+      notice: json['notice'] is String ? json['notice']! as String : null,
       outline: [for (final t in _maps(json['outline'])) StudyTopic.fromJson(t)],
       sources: [for (final s in _maps(json['sources'])) PackSource.fromJson(s)],
       lessons: {
@@ -434,6 +436,10 @@ class StudyPack {
   final List<StudyTopic> outline;
   final List<PackSource> sources;
   PackStatus status;
+
+  /// Why the sources may be weaker than usual, such as when the web search
+  /// limit was used up and an AI model suggested them without searching.
+  final String? notice;
   final Map<String, SavedLesson> lessons;
   final List<QuizItem> questions;
   final Map<String, TopicProgress> progress;
@@ -509,6 +515,7 @@ class StudyPack {
     'level': level.name,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'status': status.name,
+    'notice': ?notice,
     'outline': [for (final topic in outline) topic.toJson()],
     'sources': [for (final source in sources) source.toJson()],
     'lessons': {
