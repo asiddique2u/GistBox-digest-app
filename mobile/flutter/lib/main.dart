@@ -13,6 +13,8 @@ import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:gistbox_mobile/study/study_api.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/study/study_pack_store.dart';
+import 'package:gistbox_mobile/sync/drive_api.dart';
+import 'package:gistbox_mobile/sync/drive_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -36,25 +38,36 @@ void main() {
     extractor: const PdfrxTextExtractor(),
     modelFiles: EmbeddingModelStore(client: client),
   );
+  final newsGroups = NewsGroupsController(
+    store: JsonNewsGroupStore(),
+    digestRepository: api,
+  );
+  final study = StudyController(
+    store: FileStudyPackStore(),
+    library: library,
+    api: GistBoxStudyApi(baseUrl: apiBaseUrl, client: client),
+    downloader: HttpPdfDownloader(
+      client: client,
+      temporaryDirectory: getTemporaryDirectory,
+    ),
+    chat: chat,
+  );
+  // The web OAuth client ID; without it the app has no Drive sync.
+  const googleClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
   runApp(
     GistBoxApp(
       digestRepository: api,
       historyStore: JsonDigestHistoryStore(),
-      newsGroups: NewsGroupsController(
-        store: JsonNewsGroupStore(),
-        digestRepository: api,
-      ),
+      newsGroups: newsGroups,
       pdfLibrary: library,
       chatRepository: chat,
-      study: StudyController(
-        store: FileStudyPackStore(),
+      study: study,
+      sync: DriveSync(
+        auth: GoogleDriveAuth(serverClientId: googleClientId),
+        client: client,
         library: library,
-        api: GistBoxStudyApi(baseUrl: apiBaseUrl, client: client),
-        downloader: HttpPdfDownloader(
-          client: client,
-          temporaryDirectory: getTemporaryDirectory,
-        ),
-        chat: chat,
+        study: study,
+        news: newsGroups,
       ),
     ),
   );

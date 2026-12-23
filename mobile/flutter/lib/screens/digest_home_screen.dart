@@ -16,10 +16,14 @@ class DigestHomeScreen extends StatefulWidget {
     super.key,
     required this.digestRepository,
     required this.historyStore,
+    this.syncAction,
   });
 
   final DigestRepository digestRepository;
   final DigestHistoryStore historyStore;
+
+  /// The Google Drive sync button, shown in the top bar.
+  final Widget? syncAction;
 
   @override
   State<DigestHomeScreen> createState() => _DigestHomeScreenState();
@@ -200,6 +204,7 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
         style: TextStyle(fontWeight: FontWeight.w700),
       ),
       actions: [
+        ?widget.syncAction,
         IconButton(
           tooltip: 'Open saved digests',
           onPressed: _openHistory,

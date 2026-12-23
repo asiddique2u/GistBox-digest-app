@@ -79,6 +79,13 @@ class NewsGroupsController extends ChangeNotifier {
     return latest;
   }
 
+  /// Puts the groups that Google Drive sync brought from another device in
+  /// place of this device's groups.
+  Future<void> applySyncedGroups(List<NewsGroup> groups) async {
+    await _store.saveGroups(groups);
+    await load();
+  }
+
   Future<void> load() async {
     _status = GroupsStatus.loading;
     notifyListeners();

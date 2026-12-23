@@ -605,6 +605,45 @@ class StudyController extends ChangeNotifier {
     await _save(pack);
   }
 
+  /// Puts a pack that Google Drive sync brought from another device in
+  /// place of this device's copy. Returns false while the pack is busy here
+  /// (collecting sources or making questions), so sync tries again later.
+  Future<bool> applySyncedPack(StudyPack pack) async {
+    await load();
+    if (isCollecting(pack.id) ||
+        _generating.any((key) => key.startsWith('${pack.id}/')) ||
+        _lessons.entries.any(
+          (e) =>
+              e.key.startsWith('${pack.id}/') &&
+              e.value.state != LessonState.failed,
+        )) {
+      return false;
+    }
+    _packs = [
+      for (final p in _packs)
+        if (p.id != pack.id) p,
+      pack,
+    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    _notify();
+    await _save(pack);
+    return true;
+  }
+
+  /// Removes a pack that was deleted on another device. Its documents have
+  /// their own entries in Drive, so they are removed separately.
+  Future<void> removeSyncedPack(String packId) async {
+    await load();
+    _packs = _packs.where((p) => p.id != packId).toList();
+    _notify();
+    final previous = _saves[packId] ?? Future.value();
+    await previous;
+    try {
+      await _store.deletePack(packId);
+    } on Exception {
+      // Only takes up space.
+    }
+  }
+
   Future<void> deletePack(String packId) async {
     final pack = packById(packId);
     if (pack == null) {

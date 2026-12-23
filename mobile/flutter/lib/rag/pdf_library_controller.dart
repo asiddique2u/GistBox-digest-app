@@ -433,6 +433,87 @@ class PdfLibraryController extends ChangeNotifier {
     await _deleteQuietly(id);
   }
 
+  /// What Google Drive sync uploads for a document: its chunks, its
+  /// bookmarks, and its vectors once indexing has finished.
+  Future<
+    ({
+      List<TextChunk> chunks,
+      List<PdfBookmark> bookmarks,
+      Float32List? vectors,
+    })
+  >
+  syncFiles(String id) async {
+    final document = documentById(id);
+    if (document == null) {
+      throw StateError('No document $id');
+    }
+    final searchable = await _searchableDocument(document);
+    final bookmarks = await this.bookmarks(id);
+    final vectors = isIndexed(id)
+        ? await _store.loadVectors(id, dimensions)
+        : null;
+    return (
+      chunks: searchable.chunks,
+      bookmarks: bookmarks,
+      vectors:
+          vectors != null && vectors.length == document.chunkCount * dimensions
+          ? vectors
+          : null,
+    );
+  }
+
+  /// Adds a document that Google Drive sync brought from another device.
+  /// Its vectors are kept when they were made by the same model; otherwise
+  /// it is indexed here. Returns false when it could not be added now.
+  Future<bool> importSynced(
+    LibraryDocument document,
+    List<TextChunk> chunks,
+    List<PdfBookmark> bookmarks,
+    Float32List? vectors,
+  ) async {
+    await load();
+    if (documentById(document.id) != null) {
+      return true;
+    }
+    if (_deleted.contains(document.id) ||
+        chunks.length != document.chunkCount) {
+      return false;
+    }
+    final useVectors =
+        vectors != null &&
+        document.modelId == modelId &&
+        vectors.length == chunks.length * dimensions;
+    try {
+      await _store.saveChunks(document.id, chunks);
+      if (bookmarks.isNotEmpty) {
+        await _store.saveBookmarks(document.id, bookmarks);
+      }
+      if (useVectors) {
+        await _store.appendVectors(document.id, [
+          for (var i = 0; i < chunks.length; i++)
+            Float32List.sublistView(
+              vectors,
+              i * dimensions,
+              (i + 1) * dimensions,
+            ),
+        ]);
+      }
+      _vectorCounts[document.id] = useVectors ? chunks.length : 0;
+      _searchable.remove(document.id);
+      _documents = [..._documents, document]
+        ..sort((a, b) => b.addedAt.compareTo(a.addedAt));
+      await _saveDocuments();
+    } on Exception {
+      _documents = _documents.where((d) => d.id != document.id).toList();
+      _vectorCounts.remove(document.id);
+      await _deleteQuietly(document.id);
+      return false;
+    }
+    _notify();
+    _startIndexing();
+    return true;
+  }
+
   void retryIndexing() {
     _errors.clear();
     _notify();
