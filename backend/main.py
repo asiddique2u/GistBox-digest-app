@@ -375,7 +375,7 @@ async def extract(request: ExtractRequest, http_request: Request) -> ExtractResp
     )
     url = str(request.url)
     try:
-        page = await run_in_threadpool(extract_page_text, url)
+        page = await run_in_threadpool(extract_page_text, url, request.html)
     except PageIsPdf:
         return ExtractResponse(url=url, kind="pdf")
     except UnsafeURL as exc:
