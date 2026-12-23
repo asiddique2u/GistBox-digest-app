@@ -304,7 +304,8 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
 
 # Web search is the one costly call, so it has a daily limit per client.
 research_client_limiter = SlidingWindowLimiter(limit=10, window_seconds=86_400)
-research_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=86_400)
+# Each search is a paid OpenAI request, so the whole server allows 50 a day.
+research_total_limiter = SlidingWindowLimiter(limit=50, window_seconds=86_400)
 outline_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=3_600)
 extract_client_limiter = SlidingWindowLimiter(limit=120, window_seconds=3_600)
 quiz_client_limiter = SlidingWindowLimiter(limit=40, window_seconds=3_600)

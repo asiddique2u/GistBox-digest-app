@@ -12,6 +12,8 @@ import main
 from app.agent import research as research_module
 from app.agent.qa import LESSON_PROMPT, ChatAgent
 from app.agent.research import (
+    RESEARCH_MAX_OUTPUT_TOKENS,
+    RESEARCH_MAX_TOOL_CALLS,
     ResearchAgent,
     ResearchFailedError,
     ResearchUnavailableError,
@@ -179,16 +181,19 @@ class SearchedUrlsTests(unittest.TestCase):
 
 
 class FakeResponses:
-    def __init__(self, output_text: str = "", error: Exception | None = None) -> None:
+    def __init__(
+        self, output_text: str = "", error: Exception | None = None, status: str = "completed"
+    ) -> None:
         self.output_text = output_text
         self.error = error
+        self.status = status
         self.kwargs: dict[str, object] = {}
 
     def create(self, **kwargs: object) -> SimpleNamespace:
         self.kwargs = kwargs
         if self.error:
             raise self.error
-        return SimpleNamespace(output_text=self.output_text, output=[], usage=None)
+        return SimpleNamespace(output_text=self.output_text, output=[], usage=None, status=self.status)
 
 
 class ResearchAgentTests(unittest.TestCase):
@@ -205,6 +210,23 @@ class ResearchAgentTests(unittest.TestCase):
         self.assertEqual(responses.kwargs["tools"][0]["type"], "web_search")
         self.assertTrue(responses.kwargs["text"]["format"]["strict"])
         self.assertIn("linear equations", responses.kwargs["input"])
+
+    def test_caps_the_cost_of_each_search(self) -> None:
+        responses = FakeResponses(json.dumps({"outline": outline_items(), "sources": []}))
+        self.agent(responses).research("Algebra")
+        self.assertEqual(responses.kwargs["max_tool_calls"], RESEARCH_MAX_TOOL_CALLS)
+        self.assertEqual(responses.kwargs["max_output_tokens"], RESEARCH_MAX_OUTPUT_TOKENS)
+        self.assertLessEqual(RESEARCH_MAX_TOOL_CALLS, 3)
+        self.assertLessEqual(RESEARCH_MAX_OUTPUT_TOKENS, 6_000)
+
+    def test_a_search_cut_off_by_the_cap_fails_clearly(self) -> None:
+        cut_off = FakeResponses('{"outline": [', status="incomplete")
+        with self.assertRaisesRegex(ResearchFailedError, "ran out of room"):
+            self.agent(cut_off).research("Algebra")
+
+    def test_the_server_allows_50_searches_a_day(self) -> None:
+        self.assertEqual(main.research_total_limiter.limit, 50)
+        self.assertEqual(main.research_total_limiter.window_seconds, 86_400)
 
     def test_reports_failures_and_unreadable_results(self) -> None:
         with self.assertRaises(ResearchFailedError):
