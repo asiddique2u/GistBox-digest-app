@@ -317,27 +317,33 @@ def _check_limits(
     client_limiter: SlidingWindowLimiter,
     total_limiter: SlidingWindowLimiter,
     message: str,
+    total_message: str = "GistBox is busy. Try again in a minute.",
 ) -> None:
     if not client_limiter.allow(_client_key(http_request)):
         raise HTTPException(status_code=429, detail=message)
     if not total_limiter.allow("all"):
-        raise HTTPException(
-            status_code=429, detail="GistBox is busy. Try again in a minute."
-        )
+        raise HTTPException(status_code=429, detail=total_message)
 
 
 @app.post("/research", response_model=ResearchResponse)
 async def research(request: ResearchRequest, http_request: Request) -> ResearchResponse:
     """Searches the web for a study outline and sources. Nothing is stored."""
+    try:
+        # Checked before the limits, so requests that cannot reach OpenAI
+        # do not use up anyone's daily searches.
+        agent = ResearchAgent()
+    except ResearchUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     _check_limits(
         http_request,
         research_client_limiter,
         research_total_limiter,
-        "You have used today's web searches. Try again tomorrow, or build a "
-        "pack from your own files.",
+        "You have used today's 10 web searches. Try again tomorrow, or build "
+        "a pack from your own files.",
+        total_message="GistBox has reached today's limit for web searches. "
+        "Try again tomorrow, or build a pack from your own files.",
     )
     try:
-        agent = ResearchAgent()
         return await run_in_threadpool(
             agent.research, request.topic, request.level, request.documents
         )

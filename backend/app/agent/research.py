@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -205,8 +206,8 @@ def build_research_response(
         try:
             topic_item = OutlineTopic(
                 id=new_id,
-                title=str(item.get("title", ""))[:120],
-                summary=str(item.get("summary", ""))[:300],
+                title=clean_text(item.get("title"), 120),
+                summary=clean_text(item.get("summary"), 300),
             )
         except ValidationError:
             continue
@@ -239,7 +240,7 @@ def build_research_response(
                 title=" ".join(str(item.get("title") or host).split())[:200] or host,
                 kind=kind if kind in ("web", "pdf") else "web",
                 topic_ids=list(dict.fromkeys(topic_ids)),
-                reason=" ".join(str(item.get("reason", "")).split())[:300],
+                reason=clean_text(item.get("reason"), 300),
             )
         except ValidationError:
             continue
@@ -262,6 +263,16 @@ def build_research_response(
 # output tokens in trials; the room above that is for reasoning.
 RESEARCH_MAX_OUTPUT_TOKENS = 6_000
 RESEARCH_MAX_TOOL_CALLS = 3
+
+
+# Web search adds citations such as "([site.org](https://site.org/a))" to the
+# text it writes; the app shows sources separately, so they are removed.
+_INLINE_CITATION = re.compile(r"\s*\(?\[[^\]]*\]\(https?://[^)\s]*\)\)?")
+
+
+def clean_text(value: object, limit: int) -> str:
+    text = _INLINE_CITATION.sub("", str(value or ""))
+    return " ".join(text.split())[:limit]
 
 
 class ResearchAgent:

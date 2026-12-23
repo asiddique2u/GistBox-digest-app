@@ -18,6 +18,7 @@ from app.agent.research import (
     ResearchFailedError,
     ResearchUnavailableError,
     build_research_response,
+    clean_text,
     normalise_url,
     research_user_prompt,
     searched_urls,
@@ -194,6 +195,20 @@ class FakeResponses:
         if self.error:
             raise self.error
         return SimpleNamespace(output_text=self.output_text, output=[], usage=None, status=self.status)
+
+
+class CleanTextTests(unittest.TestCase):
+    def test_removes_web_search_citations(self) -> None:
+        self.assertEqual(
+            clean_text(
+                "Learn the basics. ([openstax.org](https://openstax.org/a?utm_source=openai)) More "
+                "[nat geo](https://education.nationalgeographic.org/x) here.",
+                300,
+            ),
+            "Learn the basics. More here.",
+        )
+        self.assertEqual(clean_text("  Plain   text (not a link) ", 300), "Plain text (not a link)")
+        self.assertEqual(clean_text(None, 10), "")
 
 
 class ResearchAgentTests(unittest.TestCase):
@@ -430,14 +445,32 @@ class StudyEndpointTests(unittest.TestCase):
             agent.return_value.research.side_effect = ResearchFailedError("bad")
             self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 502)
 
-    def test_research_has_a_daily_limit(self) -> None:
-        with patch.object(main, "research_client_limiter", SlidingWindowLimiter(limit=1, window_seconds=60)), patch.object(
+    def test_unavailable_research_does_not_use_up_searches(self) -> None:
+        limiter = SlidingWindowLimiter(limit=1, window_seconds=60)
+        with patch.object(main, "research_client_limiter", limiter), patch.object(
             main, "ResearchAgent", side_effect=ResearchUnavailableError("off")
         ):
+            for _ in range(3):
+                self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 503)
+        self.assertTrue(limiter.allow("testclient"))
+
+    def test_research_daily_total_says_so(self) -> None:
+        with patch.object(main, "research_total_limiter", SlidingWindowLimiter(limit=0, window_seconds=60)), patch.object(
+            main, "ResearchAgent"
+        ):
+            response = client.post("/research", json={"topic": "Algebra"})
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("today's limit for web searches", response.json()["detail"])
+
+    def test_research_has_a_daily_limit(self) -> None:
+        with patch.object(main, "research_client_limiter", SlidingWindowLimiter(limit=1, window_seconds=60)), patch.object(
+            main, "ResearchAgent"
+        ) as agent:
+            agent.return_value.research.side_effect = ResearchFailedError("failed")
             client.post("/research", json={"topic": "Algebra"})
             response = client.post("/research", json={"topic": "Algebra"})
         self.assertEqual(response.status_code, 429)
-        self.assertIn("today's web searches", response.json()["detail"])
+        self.assertIn("today's 10 web searches", response.json()["detail"])
 
     def test_extract_returns_text_or_says_it_is_a_pdf(self) -> None:
         page = page_extract.PageText(url="https://example.org/a", title="A", text="Body")
