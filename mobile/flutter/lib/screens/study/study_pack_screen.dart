@@ -168,13 +168,27 @@ class StudyPackScreen extends StatelessWidget {
               if (quizTopic != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: FilledButton.icon(
-                    onPressed: () => _openQuiz(context, quizTopic),
-                    icon: const Icon(Icons.quiz_outlined),
-                    label: Text(
-                      'Quiz me',
-                      semanticsLabel: 'Quiz me on ${quizTopic.title}',
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () => _openQuiz(context, quizTopic),
+                          icon: const Icon(Icons.quiz_outlined),
+                          label: Text(
+                            'Quiz me',
+                            semanticsLabel: 'Quiz me on ${quizTopic.title}',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => _openChat(context, pack),
+                          icon: const Icon(Icons.forum_outlined),
+                          label: const Text('Ask a question'),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               if (due.isNotEmpty)

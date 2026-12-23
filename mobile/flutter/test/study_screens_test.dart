@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gistbox_mobile/screens/pdf_chat_screen.dart';
 import 'package:gistbox_mobile/screens/study/lesson_screen.dart';
+import 'package:gistbox_mobile/screens/study/study_pack_screen.dart';
 import 'package:gistbox_mobile/screens/study/quiz_screen.dart';
 import 'package:gistbox_mobile/screens/study/study_packs_screen.dart';
 import 'package:gistbox_mobile/study/pdf_picking.dart';
@@ -46,6 +48,32 @@ Future<String> _readyPack(WidgetTester tester, StudySetup setup) async {
 }
 
 void main() {
+  testWidgets('a ready pack offers Ask a question on its sources', (
+    tester,
+  ) async {
+    final setup = StudySetup();
+    final packId = await _readyPack(tester, setup);
+    await tester.pumpWidget(
+      _app(
+        StudyPackScreen(
+          study: setup.controller,
+          packId: packId,
+          chatRepository: setup.chat,
+          pickFiles: _noFiles,
+          clock: setup.clock,
+        ),
+      ),
+    );
+    await _settle(tester);
+
+    await tester.tap(find.text('Ask a question'));
+    await _settle(tester);
+
+    final chat = tester.widget<PdfChatScreen>(find.byType(PdfChatScreen));
+    expect(chat.searchedIds, setup.controller.packById(packId)!.documentIds);
+    expect(chat.title, 'Photosynthesis');
+  });
+
   testWidgets('shows the reduced-search notice on the pack', (tester) async {
     final setup = StudySetup();
     setup.api.researchNotice = 'Reduced search: limit used up.';
