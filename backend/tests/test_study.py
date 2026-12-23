@@ -12,8 +12,11 @@ import main
 from app.agent import research as research_module
 from app.agent.qa import LESSON_PROMPT, ChatAgent
 from app.agent.research import (
+    FALLBACK_NOTICES,
+    FALLBACK_PROMPT,
     RESEARCH_MAX_OUTPUT_TOKENS,
     RESEARCH_MAX_TOOL_CALLS,
+    FallbackResearchAgent,
     ResearchAgent,
     ResearchFailedError,
     ResearchUnavailableError,
@@ -41,7 +44,7 @@ from app.schemas.study import (
     ResearchResponse,
     ResearchSource,
 )
-from app.services import page_extract
+from app.services import link_check, page_extract
 from app.services.page_extract import PageIsPdf, extract_page_text, is_blocked_page
 from app.services.rate_limit import SlidingWindowLimiter
 from app.services.url_digest import (
@@ -415,6 +418,8 @@ class StudyEndpointTests(unittest.TestCase):
             for name in (
                 "research_client_limiter",
                 "research_total_limiter",
+                "fallback_client_limiter",
+                "fallback_total_limiter",
                 "outline_client_limiter",
                 "extract_client_limiter",
                 "quiz_client_limiter",
@@ -438,39 +443,96 @@ class StudyEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["sources"][0]["url"], "https://example.org/")
 
-    def test_research_reports_unavailable_and_failed_searches(self) -> None:
-        with patch.object(main, "ResearchAgent", side_effect=ResearchUnavailableError("off")):
-            self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 503)
-        with patch.object(main, "ResearchAgent") as agent:
+    def fallback_pack(self) -> ResearchResponse:
+        return ResearchResponse(
+            topic="Algebra",
+            level="general",
+            outline=[OutlineTopic(id="t1", title="Equations", summary="")],
+            sources=[ResearchSource(url="https://example.org/f", title="F", kind="web")],
+            notice="Reduced search",
+        )
+
+    def test_research_falls_back_when_web_search_is_not_set_up(self) -> None:
+        with patch.object(
+            main, "ResearchAgent", side_effect=ResearchUnavailableError("off")
+        ), patch.object(main, "FallbackResearchAgent") as fallback:
+            fallback.return_value.research.return_value = self.fallback_pack()
+            response = client.post("/research", json={"topic": "Algebra"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["notice"], "Reduced search")
+        self.assertEqual(fallback.return_value.research.call_args.args[3], "unavailable")
+
+    def test_research_falls_back_when_web_search_fails(self) -> None:
+        with patch.object(main, "ResearchAgent") as agent, patch.object(
+            main, "FallbackResearchAgent"
+        ) as fallback:
             agent.return_value.research.side_effect = ResearchFailedError("bad")
+            fallback.return_value.research.return_value = self.fallback_pack()
+            response = client.post("/research", json={"topic": "Algebra"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(fallback.return_value.research.call_args.args[3], "unavailable")
+
+    def test_research_reports_when_the_fallback_also_fails(self) -> None:
+        with patch.object(
+            main, "ResearchAgent", side_effect=ResearchUnavailableError("off")
+        ), patch.object(
+            main, "FallbackResearchAgent", side_effect=ResearchUnavailableError("off")
+        ):
+            self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 503)
+        with patch.object(main, "ResearchAgent") as agent, patch.object(
+            main, "FallbackResearchAgent"
+        ) as fallback:
+            agent.return_value.research.side_effect = ResearchFailedError("bad")
+            fallback.return_value.research.side_effect = ResearchFailedError("bad")
             self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 502)
 
     def test_unavailable_research_does_not_use_up_searches(self) -> None:
         limiter = SlidingWindowLimiter(limit=1, window_seconds=60)
         with patch.object(main, "research_client_limiter", limiter), patch.object(
             main, "ResearchAgent", side_effect=ResearchUnavailableError("off")
+        ), patch.object(
+            main, "FallbackResearchAgent", side_effect=ResearchUnavailableError("off")
         ):
             for _ in range(3):
                 self.assertEqual(client.post("/research", json={"topic": "Algebra"}).status_code, 503)
         self.assertTrue(limiter.allow("testclient"))
 
-    def test_research_daily_total_says_so(self) -> None:
-        with patch.object(main, "research_total_limiter", SlidingWindowLimiter(limit=0, window_seconds=60)), patch.object(
-            main, "ResearchAgent"
-        ):
+    def test_research_daily_total_falls_back_with_the_limit_notice(self) -> None:
+        with patch.object(
+            main, "research_total_limiter", SlidingWindowLimiter(limit=0, window_seconds=60)
+        ), patch.object(main, "ResearchAgent") as agent, patch.object(
+            main, "FallbackResearchAgent"
+        ) as fallback:
+            fallback.return_value.research.return_value = self.fallback_pack()
             response = client.post("/research", json={"topic": "Algebra"})
-        self.assertEqual(response.status_code, 429)
-        self.assertIn("today's limit for web searches", response.json()["detail"])
+        self.assertEqual(response.status_code, 200)
+        agent.return_value.research.assert_not_called()
+        self.assertEqual(fallback.return_value.research.call_args.args[3], "limit")
 
-    def test_research_has_a_daily_limit(self) -> None:
-        with patch.object(main, "research_client_limiter", SlidingWindowLimiter(limit=1, window_seconds=60)), patch.object(
-            main, "ResearchAgent"
-        ) as agent:
-            agent.return_value.research.side_effect = ResearchFailedError("failed")
+    def test_research_client_limit_falls_back_with_the_limit_notice(self) -> None:
+        with patch.object(
+            main, "research_client_limiter", SlidingWindowLimiter(limit=1, window_seconds=60)
+        ), patch.object(main, "ResearchAgent") as agent, patch.object(
+            main, "FallbackResearchAgent"
+        ) as fallback:
+            agent.return_value.research.return_value = self.fallback_pack()
+            fallback.return_value.research.return_value = self.fallback_pack()
             client.post("/research", json={"topic": "Algebra"})
             response = client.post("/research", json={"topic": "Algebra"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(agent.return_value.research.call_count, 1)
+        self.assertEqual(fallback.return_value.research.call_args.args[3], "limit")
+
+    def test_fallback_has_its_own_daily_limit(self) -> None:
+        with patch.object(
+            main, "fallback_client_limiter", SlidingWindowLimiter(limit=0, window_seconds=60)
+        ), patch.object(
+            main, "ResearchAgent", side_effect=ResearchUnavailableError("off")
+        ), patch.object(main, "FallbackResearchAgent") as fallback:
+            response = client.post("/research", json={"topic": "Algebra"})
         self.assertEqual(response.status_code, 429)
-        self.assertIn("today's 10 web searches", response.json()["detail"])
+        self.assertIn("today's searches for sources", response.json()["detail"])
+        fallback.assert_not_called()
 
     def test_extract_returns_text_or_says_it_is_a_pdf(self) -> None:
         page = page_extract.PageText(url="https://example.org/a", title="A", text="Body")
@@ -538,3 +600,132 @@ class LessonModeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeChat:
+    def __init__(self, content: str = "", error: Exception | None = None) -> None:
+        self.calls: list[dict] = []
+        self.content = content
+        self.error = error
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=20),
+        )
+
+
+def fallback_json(urls: Sequence[str]) -> str:
+    return json.dumps(
+        {
+            "outline": outline_items(4),
+            "sources": [
+                {"url": url, "title": f"S{i}", "kind": "web", "topic_ids": ["x1"], "reason": "Good."}
+                for i, url in enumerate(urls)
+            ],
+        }
+    )
+
+
+class FallbackResearchAgentTests(unittest.TestCase):
+    def test_prompt_says_it_cannot_search(self) -> None:
+        self.assertIn("You cannot search the web", FALLBACK_PROMPT)
+        self.assertIn("Never invent a URL", FALLBACK_PROMPT)
+        self.assertNotIn("actually found while searching", FALLBACK_PROMPT)
+
+    def test_drops_dead_links_and_adds_the_notice(self) -> None:
+        chat = FakeChat(fallback_json(["https://example.org/good", "https://example.org/gone"]))
+        agent = FallbackResearchAgent(
+            client=chat,
+            model="m",
+            find_dead_links=lambda urls: {u for u in urls if u.endswith("gone")},
+        )
+        result = agent.research("Algebra", "school", [], "limit")
+        self.assertEqual([str(s.url) for s in result.sources], ["https://example.org/good"])
+        self.assertEqual(result.notice, FALLBACK_NOTICES["limit"])
+        self.assertEqual(len(result.outline), 4)
+        call = chat.calls[0]
+        self.assertEqual(call["model"], "m")
+        self.assertEqual(call["response_format"]["type"], "json_schema")
+        self.assertLessEqual(call["max_tokens"], 4_000)
+
+    def test_reads_json_inside_a_code_fence(self) -> None:
+        chat = FakeChat("```json\n" + fallback_json(["https://example.org/a"]) + "\n```")
+        agent = FallbackResearchAgent(client=chat, model="m", find_dead_links=lambda urls: set())
+        result = agent.research("Algebra", "school", [], "unavailable")
+        self.assertEqual(result.notice, FALLBACK_NOTICES["unavailable"])
+
+    def test_fails_when_every_link_is_dead_or_the_request_fails(self) -> None:
+        chat = FakeChat(fallback_json(["https://example.org/a"]))
+        agent = FallbackResearchAgent(client=chat, model="m", find_dead_links=lambda urls: set(urls))
+        with self.assertRaises(ResearchFailedError):
+            agent.research("Algebra", "school", [], "limit")
+        broken = FallbackResearchAgent(
+            client=FakeChat(error=RuntimeError("down")), model="m", find_dead_links=lambda urls: set()
+        )
+        with self.assertRaises(ResearchFailedError):
+            broken.research("Algebra", "school", [], "limit")
+        unreadable = FallbackResearchAgent(
+            client=FakeChat("no json here"), model="m", find_dead_links=lambda urls: set()
+        )
+        with self.assertRaises(ResearchFailedError):
+            unreadable.research("Algebra", "school", [], "limit")
+
+
+class LinkCheckTests(unittest.TestCase):
+    def check(self, url: str, handler) -> bool:
+        import httpx
+
+        with patch.object(link_check, "_validate_public_url", return_value=("example.org", 443)):
+            return link_check.link_is_dead(url, transport=httpx.MockTransport(handler))
+
+    def test_only_missing_pages_are_dead(self) -> None:
+        import httpx
+
+        self.assertTrue(self.check("https://example.org/a", lambda r: httpx.Response(404)))
+        self.assertTrue(self.check("https://example.org/a", lambda r: httpx.Response(410)))
+        for status in (200, 403, 429, 500):
+            self.assertFalse(
+                self.check("https://example.org/a", lambda r, s=status: httpx.Response(s))
+            )
+
+    def test_follows_redirects(self) -> None:
+        import httpx
+
+        def handler(request):
+            if request.url.path == "/old":
+                return httpx.Response(301, headers={"location": "/new"})
+            return httpx.Response(404)
+
+        self.assertTrue(self.check("https://example.org/old", handler))
+
+    def test_timeouts_are_kept(self) -> None:
+        import httpx
+
+        def handler(request):
+            raise httpx.ConnectTimeout("slow")
+
+        self.assertFalse(self.check("https://example.org/a", handler))
+
+    def test_unsafe_or_unknown_hosts_are_dead(self) -> None:
+        from app.services.url_digest import URLFetchError, UnsafeURL
+
+        for error in (UnsafeURL("private"), URLFetchError("no such host")):
+            with patch.object(link_check, "_validate_public_url", side_effect=error):
+                self.assertTrue(link_check.link_is_dead("http://10.0.0.1/"))
+
+    def test_dead_links_checks_each_link_once(self) -> None:
+        seen: list[str] = []
+
+        def fake(url: str) -> bool:
+            seen.append(url)
+            return url.endswith("b")
+
+        with patch.object(link_check, "link_is_dead", side_effect=fake):
+            dead = link_check.dead_links(["https://x.org/a", "https://x.org/b", "https://x.org/a"])
+        self.assertEqual(dead, {"https://x.org/b"})
+        self.assertEqual(sorted(seen), ["https://x.org/a", "https://x.org/b"])
