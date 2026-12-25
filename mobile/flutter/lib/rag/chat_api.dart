@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:gistbox_mobile/data/gistbox_api.dart' show serviceBusyMessage;
+import 'package:gistbox_mobile/data/backend_hosts.dart';
 import 'package:http/http.dart' as http;
 
 /// A passage sent with a question; [id] is the number the answer cites.
@@ -69,10 +70,11 @@ class GistBoxChatApi implements ChatRepository {
     // The backend can take about a minute to wake up.
     this.firstResponseTimeout = const Duration(seconds: 75),
     this.idleTimeout = const Duration(seconds: 45),
-  }) : _baseUrl = baseUrl,
+  }) : _hosts = BackendHosts.parse(baseUrl),
        _client = client;
 
-  final String _baseUrl;
+  /// [baseUrl] may list several GistBox hosts, comma-separated.
+  final BackendHosts _hosts;
   final http.Client _client;
   final Duration firstResponseTimeout;
   final Duration idleTimeout;
@@ -80,24 +82,10 @@ class GistBoxChatApi implements ChatRepository {
   static const _unreachable =
       'Could not reach GistBox. Check your connection and try again.';
 
-  Uri _endpoint(String path) {
-    final base = Uri.tryParse(_baseUrl);
-    if (base == null ||
-        base.host.isEmpty ||
-        (base.scheme != 'http' && base.scheme != 'https')) {
-      throw const ChatApiException('The GistBox API URL is not configured.');
-    }
-    return base.resolve(path);
-  }
-
   @override
-  Future<void> wakeUp() async {
-    try {
-      await _client.get(_endpoint('/health')).timeout(firstResponseTimeout);
-    } on Exception {
+  Future<void> wakeUp() =>
       // Only a head start; the question itself reports any problem.
-    }
-  }
+      _hosts.wakeAll(_client, timeout: firstResponseTimeout);
 
   @override
   Stream<String> ask({
@@ -106,18 +94,27 @@ class GistBoxChatApi implements ChatRepository {
     List<ChatTurn> history = const [],
     String mode = 'answer',
   }) async* {
-    final request = http.Request('POST', _endpoint('/chat'))
-      ..headers['content-type'] = 'application/json'
-      ..body = jsonEncode({
-        'question': question,
-        if (mode != 'answer') 'mode': mode,
-        'passages': [for (final passage in passages) passage.toJson()],
-        'history': [for (final turn in history) turn.toJson()],
-      });
+    if (!_hosts.isConfigured) {
+      throw const ChatApiException('The GistBox API URL is not configured.');
+    }
+    final body = jsonEncode({
+      'question': question,
+      if (mode != 'answer') 'mode': mode,
+      'passages': [for (final passage in passages) passage.toJson()],
+      'history': [for (final turn in history) turn.toJson()],
+    });
 
     final http.StreamedResponse response;
     try {
-      response = await _client.send(request).timeout(firstResponseTimeout);
+      // Each host in turn while a host is down; see BackendHosts.send.
+      response = await _hosts.send(
+        _client,
+        '/chat',
+        (endpoint) => http.Request('POST', endpoint)
+          ..headers['content-type'] = 'application/json'
+          ..body = body,
+        timeout: firstResponseTimeout,
+      );
     } on TimeoutException {
       throw const ChatApiException(
         'GistBox took too long to answer. Try again.',

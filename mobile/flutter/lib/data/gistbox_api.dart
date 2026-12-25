@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:gistbox_mobile/data/backend_hosts.dart';
 import 'package:gistbox_mobile/models/digest_record.dart';
 import 'package:http/http.dart' as http;
 
@@ -37,10 +38,11 @@ class GistBoxApi implements DigestRepository {
     required http.Client client,
     this.requestTimeout = const Duration(seconds: 90),
     this.busyRetryDelay = const Duration(seconds: 5),
-  }) : _baseUrl = baseUrl,
+  }) : _hosts = BackendHosts.parse(baseUrl),
        _client = client;
 
-  final String _baseUrl;
+  /// [baseUrl] may list several GistBox hosts, comma-separated.
+  final BackendHosts _hosts;
   final http.Client _client;
   final Duration requestTimeout;
   final Duration busyRetryDelay;
@@ -57,12 +59,15 @@ class GistBoxApi implements DigestRepository {
       throw const DigestApiException('Enter a complete HTTP or HTTPS link.');
     }
 
+    final body = jsonEncode({
+      'url': url,
+      'detail_level': detailLevel.wireValue,
+    });
     final response = await _send(
-      () => _client.post(
-        _endpoint('/digest'),
-        headers: const {'content-type': 'application/json'},
-        body: jsonEncode({'url': url, 'detail_level': detailLevel.wireValue}),
-      ),
+      '/digest',
+      (endpoint) => http.Request('POST', endpoint)
+        ..headers['content-type'] = 'application/json'
+        ..body = body,
     );
     return _parseDigestResponse(response);
   }
@@ -83,38 +88,44 @@ class GistBoxApi implements DigestRepository {
       throw DigestApiException('Choose a PDF no larger than $maxPdfSizeMb MB.');
     }
 
-    final response = await _send(() async {
+    final response = await _send(
+      '/digest/pdf',
       // A multipart request can only be sent once, so each attempt needs its own.
-      final request = http.MultipartRequest('POST', _endpoint('/digest/pdf'))
+      (endpoint) => http.MultipartRequest('POST', endpoint)
         ..fields['detail_level'] = detailLevel.wireValue
         ..files.add(
           http.MultipartFile.fromBytes('file', bytes, filename: fileName),
-        );
-      final streamed = await _client.send(request);
-      return http.Response.fromStream(streamed);
-    });
+        ),
+      bodyBytes: bytes.length,
+    );
     return _parseDigestResponse(response);
   }
 
-  Uri _endpoint(String path) {
-    final base = Uri.tryParse(_baseUrl);
-    if (base == null ||
-        !base.hasScheme ||
-        base.host.isEmpty ||
-        (base.scheme != 'http' && base.scheme != 'https')) {
+  Future<http.Response> _send(
+    String path,
+    http.BaseRequest Function(Uri endpoint) build, {
+    int bodyBytes = 0,
+  }) async {
+    if (!_hosts.isConfigured) {
       throw const DigestApiException('The GistBox API URL is not configured.');
     }
-    return base.resolve(path);
-  }
-
-  Future<http.Response> _send(Future<http.Response> Function() send) async {
+    // Each host in turn while a host is down; see BackendHosts.send.
+    Future<http.Response> send() async => http.Response.fromStream(
+      await _hosts.send(
+        _client,
+        path,
+        build,
+        timeout: requestTimeout,
+        bodyBytes: bodyBytes,
+      ),
+    );
     try {
-      final response = await send().timeout(requestTimeout);
+      final response = await send();
       if (response.statusCode != HttpStatus.tooManyRequests) {
         return response;
       }
       await Future<void>.delayed(busyRetryDelay);
-      return await send().timeout(requestTimeout);
+      return await send();
     } on TimeoutException {
       throw const DigestApiException(
         'The request took too long. Check your connection and try again.',

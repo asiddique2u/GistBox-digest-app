@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:gistbox_mobile/data/gistbox_api.dart' show serviceBusyMessage;
 import 'package:gistbox_mobile/rag/chat_api.dart' show ChatPassage;
 import 'package:gistbox_mobile/study/study_models.dart';
+import 'package:gistbox_mobile/data/backend_hosts.dart';
 import 'package:http/http.dart' as http;
 
 class StudyApiException implements Exception {
@@ -119,39 +120,39 @@ abstract interface class StudyRepository {
 
 class GistBoxStudyApi implements StudyRepository {
   GistBoxStudyApi({required String baseUrl, required http.Client client})
-    : _baseUrl = baseUrl,
+    : _hosts = BackendHosts.parse(baseUrl),
       _client = client;
 
-  final String _baseUrl;
+  /// The baseUrl may list several GistBox hosts, comma-separated.
+  final BackendHosts _hosts;
   final http.Client _client;
 
   static const _unreachable =
       'Could not reach GistBox. Check your connection and try again.';
-
-  Uri _endpoint(String path) {
-    final base = Uri.tryParse(_baseUrl);
-    if (base == null ||
-        base.host.isEmpty ||
-        (base.scheme != 'http' && base.scheme != 'https')) {
-      throw const StudyApiException('The GistBox API URL is not configured.');
-    }
-    return base.resolve(path);
-  }
 
   Future<Map<String, Object?>> _post(
     String path,
     Map<String, Object?> body, {
     required Duration timeout,
   }) async {
+    if (!_hosts.isConfigured) {
+      throw const StudyApiException('The GistBox API URL is not configured.');
+    }
+    final encoded = utf8.encode(jsonEncode(body));
     final http.Response response;
     try {
-      response = await _client
-          .post(
-            _endpoint(path),
-            headers: const {'content-type': 'application/json'},
-            body: jsonEncode(body),
-          )
-          .timeout(timeout);
+      // Each host in turn while a host is down; see BackendHosts.send.
+      response = await http.Response.fromStream(
+        await _hosts.send(
+          _client,
+          path,
+          (endpoint) => http.Request('POST', endpoint)
+            ..headers['content-type'] = 'application/json'
+            ..bodyBytes = encoded,
+          timeout: timeout,
+          bodyBytes: encoded.length,
+        ),
+      );
     } on TimeoutException {
       throw const StudyApiException('GistBox took too long. Try again.');
     } on SocketException {
