@@ -1,6 +1,8 @@
+import hmac
 import json
 import logging
 import os
+import shutil
 from collections.abc import Iterator
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -45,7 +47,7 @@ from app.services.pdf_digest import (
     UnsupportedPDFError,
     process_pdf_digest,
 )
-from app.services.rate_limit import SlidingWindowLimiter
+from app.services.rate_limit import Limiter, make_limiter
 from app.services.request_context import DigestRequestContext
 from app.services.url_digest import (
     ContentTooLarge,
@@ -57,6 +59,17 @@ from app.services.url_digest import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Which GistBox host this is, for /health: "render", "vercel" or "local".
+HOST_NAME = (
+    os.environ.get("GISTBOX_HOST_NAME")
+    or ("vercel" if os.environ.get("VERCEL") else None)
+    or ("render" if os.environ.get("RENDER") else None)
+    or "local"
+)
+# Vercel functions refuse request bodies over 4.5 MB.
+MAX_UPLOAD_MB = 4 if HOST_NAME == "vercel" else MAX_PDF_SIZE_MB
+RETRY_ELSEWHERE_HEADER = "X-GistBox-Retry-Elsewhere"
 
 app = FastAPI(
     title="GistBox API",
@@ -85,7 +98,13 @@ app.add_middleware(
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "host": HOST_NAME,
+        # Scanned PDFs need the Tesseract program, which only some hosts have.
+        "ocr": shutil.which("tesseract") is not None,
+        "max_upload_mb": MAX_UPLOAD_MB,
+    }
 
 
 @app.post(
@@ -215,7 +234,12 @@ async def _create_pdf_digest_response(
         except PDFProcessingError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except OCRUnavailableError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            # Another GistBox host may have OCR: clients try the next one.
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc),
+                headers={RETRY_ELSEWHERE_HEADER: "ocr"},
+            ) from exc
         except OCRProcessingError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except DigestGenerationError as exc:
@@ -237,13 +261,21 @@ async def _create_pdf_digest_response(
 
 
 # Each client may ask 20 questions per 5 minutes, and everyone together 300.
-chat_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=300)
-chat_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=300)
+chat_client_limiter = make_limiter("chat-client", 20, 300)
+chat_total_limiter = make_limiter("chat-total", 300, 300)
 
 
 def _client_key(request: Request) -> str:
-    # Render's proxy appends the address it received the request from, so the
-    # last entry is the one a client cannot forge.
+    # The website's server calls GistBox for all its visitors, so it passes
+    # on each visitor's address, signed with a key only it and GistBox know.
+    proxy_key = os.environ.get("GISTBOX_PROXY_KEY")
+    if proxy_key:
+        sent_key = request.headers.get("x-gistbox-proxy-key", "")
+        visitor = request.headers.get("x-gistbox-client", "").strip()
+        if visitor and hmac.compare_digest(sent_key, proxy_key):
+            return f"web:{visitor[:64]}"
+    # Render's and Vercel's proxies append the address they received the
+    # request from, so the last entry is the one a client cannot forge.
     forwarded = request.headers.get("x-forwarded-for", "")
     addresses = [part.strip() for part in forwarded.split(",") if part.strip()]
     if addresses:
@@ -305,23 +337,23 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
 
 
 # Web search is the one costly call, so it has a daily limit per client.
-research_client_limiter = SlidingWindowLimiter(limit=10, window_seconds=86_400)
+research_client_limiter = make_limiter("research-client", 10, 86_400)
 # Each search is a paid OpenAI request, so the whole server allows 50 a day.
-research_total_limiter = SlidingWindowLimiter(limit=50, window_seconds=86_400)
+research_total_limiter = make_limiter("research-total", 50, 86_400)
 # When web search cannot be used, a much cheaper OpenRouter model suggests
 # sources instead; it has its own, larger limits.
-fallback_client_limiter = SlidingWindowLimiter(limit=30, window_seconds=86_400)
-fallback_total_limiter = SlidingWindowLimiter(limit=300, window_seconds=86_400)
-outline_client_limiter = SlidingWindowLimiter(limit=20, window_seconds=3_600)
-extract_client_limiter = SlidingWindowLimiter(limit=120, window_seconds=3_600)
-quiz_client_limiter = SlidingWindowLimiter(limit=40, window_seconds=3_600)
-study_total_limiter = SlidingWindowLimiter(limit=2_000, window_seconds=3_600)
+fallback_client_limiter = make_limiter("fallback-client", 30, 86_400)
+fallback_total_limiter = make_limiter("fallback-total", 300, 86_400)
+outline_client_limiter = make_limiter("outline-client", 20, 3_600)
+extract_client_limiter = make_limiter("extract-client", 120, 3_600)
+quiz_client_limiter = make_limiter("quiz-client", 40, 3_600)
+study_total_limiter = make_limiter("study-total", 2_000, 3_600)
 
 
 def _check_limits(
     http_request: Request,
-    client_limiter: SlidingWindowLimiter,
-    total_limiter: SlidingWindowLimiter,
+    client_limiter: Limiter,
+    total_limiter: Limiter,
     message: str,
     total_message: str = "GistBox is busy. Try again in a minute.",
 ) -> None:

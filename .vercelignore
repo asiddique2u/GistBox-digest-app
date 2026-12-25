@@ -1,0 +1,8 @@
+# Only the backend runs on Vercel from the repository root.
+mobile/
+frontend/
+docs/
+backend/tests/
+**/__pycache__/
+.venv/
+*.apk
