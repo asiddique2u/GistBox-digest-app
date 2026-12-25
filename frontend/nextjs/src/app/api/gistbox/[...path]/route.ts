@@ -1,4 +1,4 @@
-import { backendUrl } from "@/lib/backend";
+import { fetchBackend, NoBackendError } from "@/lib/backend";
 
 // Research, lessons and quizzes can take a few minutes.
 export const maxDuration = 300;
@@ -11,15 +11,19 @@ function json(detail: string, status: number) {
   return Response.json({ detail }, { status });
 }
 
-async function forward(path: string, init: RequestInit): Promise<Response> {
-  const target = backendUrl(`/${path}`);
-  if (!target) {
-    return json("The GistBox server address is not configured.", 500);
-  }
+async function forward(
+  path: string,
+  init: RequestInit & { body?: string },
+  request: Request,
+): Promise<Response> {
   let upstream: Response;
   try {
-    upstream = await fetch(target, { ...init, cache: "no-store" });
-  } catch {
+    // Tries each GistBox host in turn while a host itself is failing.
+    upstream = await fetchBackend(`/${path}`, init, request);
+  } catch (error) {
+    if (error instanceof NoBackendError) {
+      return json(error.message, 500);
+    }
     return json("Could not connect to GistBox. Try again in a minute.", 502);
   }
   const type = upstream.headers.get("content-type") ?? "";
@@ -53,11 +57,11 @@ export async function POST(request: Request, ctx: RouteContext<"/api/gistbox/[..
   if (body.length > 2_500_000) {
     return json("The request is too large.", 413);
   }
-  return forward(name, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
+  return forward(
+    name,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body },
+    request,
+  );
 }
 
 export async function GET(request: Request, ctx: RouteContext<"/api/gistbox/[...path]">) {
@@ -65,5 +69,5 @@ export async function GET(request: Request, ctx: RouteContext<"/api/gistbox/[...
   if (path.join("/") !== "health") {
     return json("Not found.", 404);
   }
-  return forward("health", { method: "GET" });
+  return forward("health", { method: "GET" }, request);
 }

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { fetchBackend, NoBackendError } from "@/lib/backend";
+
 type DetailLevel = "short" | "medium" | "detailed";
 
 const SERVICE_BUSY_MESSAGE = "GistBox is busy. Try again in a minute.";
@@ -55,35 +57,17 @@ export async function POST(request: Request) {
     );
   }
 
-  const backendUrl =
-    process.env.DIGEST_API_URL ??
-    (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:8000");
-  if (!backendUrl) {
-    console.error("DIGEST_API_URL is required in production.");
-    return NextResponse.json(
-      { detail: "The digest service URL is not configured." },
-      { status: 500 },
-    );
-  }
-
-  let digestUrl: URL;
   try {
-    digestUrl = new URL("/digest", backendUrl);
-  } catch {
-    console.error("DIGEST_API_URL must be an absolute URL.");
-    return NextResponse.json(
-      { detail: "The digest service URL is misconfigured." },
-      { status: 500 },
+    // Tries each GistBox host in turn while a host itself is failing.
+    const upstreamResponse = await fetchBackend(
+      "/digest",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      request,
     );
-  }
-
-  try {
-    const upstreamResponse = await fetch(digestUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      cache: "no-store",
-    });
 
     let upstreamPayload: unknown;
     try {
@@ -110,6 +94,13 @@ export async function POST(request: Request) {
       status: upstreamResponse.status,
     });
   } catch (error) {
+    if (error instanceof NoBackendError) {
+      console.error("DIGEST_API_URLS or DIGEST_API_URL is required in production.");
+      return NextResponse.json(
+        { detail: "The digest service URL is not configured." },
+        { status: 500 },
+      );
+    }
     console.error("Unable to reach the digest service.", error);
     return NextResponse.json(
       {

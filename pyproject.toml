@@ -21,3 +21,7 @@ dependencies = [
     "trafilatura>=2.3.1",
     "youtube-transcript-api>=1.2.5",
 ]
+
+[tool.vercel]
+# The backend as a Vercel Python function (see backend/vercel_entry.py).
+entrypoint = "backend.vercel_entry:app"
