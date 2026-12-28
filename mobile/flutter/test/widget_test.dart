@@ -121,6 +121,20 @@ class _FakeDigestRepository implements DigestRepository {
   );
 
   @override
+  Future<DigestRecord> digestText({
+    required String fileName,
+    required String text,
+    required DigestDetailLevel detailLevel,
+    String? note,
+  }) async => DigestRecord(
+    filename: fileName,
+    detailLevel: detailLevel,
+    title: 'Sample digest',
+    summary: '- Sample takeaway',
+    savedAt: DateTime.utc(2026, 11, 18),
+  );
+
+  @override
   Future<DigestRecord> digestUrl({
     required String url,
     required DigestDetailLevel detailLevel,

@@ -6,6 +6,7 @@ import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/screens/home_shell.dart';
+import 'package:gistbox_mobile/data/pdf_digest_reader.dart';
 import 'package:gistbox_mobile/sync/drive_sync.dart';
 
 class GistBoxApp extends StatelessWidget {
@@ -18,6 +19,7 @@ class GistBoxApp extends StatelessWidget {
     required this.chatRepository,
     required this.study,
     this.sync,
+    this.pdfReader,
   });
 
   final DigestRepository digestRepository;
@@ -27,6 +29,7 @@ class GistBoxApp extends StatelessWidget {
   final ChatRepository chatRepository;
   final StudyController study;
   final DriveSync? sync;
+  final PdfDigestReader? pdfReader;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -64,6 +67,7 @@ class GistBoxApp extends StatelessWidget {
       chatRepository: chatRepository,
       study: study,
       sync: sync,
+      pdfReader: pdfReader,
     ),
   );
 }

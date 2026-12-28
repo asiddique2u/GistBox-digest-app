@@ -11,6 +11,7 @@ import 'package:gistbox_mobile/screens/news_groups_screen.dart';
 import 'package:gistbox_mobile/screens/pdf_library_screen.dart';
 import 'package:gistbox_mobile/screens/study/study_packs_screen.dart';
 import 'package:gistbox_mobile/sync/drive_sync.dart';
+import 'package:gistbox_mobile/data/pdf_digest_reader.dart';
 import 'package:gistbox_mobile/widgets/sync_button.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,6 +25,7 @@ class HomeShell extends StatefulWidget {
     required this.chatRepository,
     required this.study,
     this.sync,
+    this.pdfReader,
   });
 
   final DigestRepository digestRepository;
@@ -33,6 +35,7 @@ class HomeShell extends StatefulWidget {
   final ChatRepository chatRepository;
   final StudyController study;
   final DriveSync? sync;
+  final PdfDigestReader? pdfReader;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -64,6 +67,7 @@ class _HomeShellState extends State<HomeShell> {
           syncAction: widget.sync == null
               ? null
               : SyncButton(sync: widget.sync!),
+          pdfReader: widget.pdfReader,
         ),
         NewsGroupsScreen(controller: widget.newsGroups),
         StudyPacksScreen(

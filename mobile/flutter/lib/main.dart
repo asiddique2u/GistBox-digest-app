@@ -9,6 +9,8 @@ import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/embedding_model_files.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/rag/pdf_library_store.dart';
+import 'package:gistbox_mobile/data/pdf_digest_reader.dart';
+import 'package:gistbox_mobile/rag/page_ocr.dart';
 import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:gistbox_mobile/study/study_api.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
@@ -33,9 +35,17 @@ void main() {
   final client = http.Client();
   final api = GistBoxApi(baseUrl: apiBaseUrl, client: client);
   final chat = GistBoxChatApi(baseUrl: apiBaseUrl, client: client);
+  // Scanned pages are read on the phone: English with ML Kit, Urdu and
+  // Arabic with Tesseract.
+  final extractor = PdfrxTextExtractor(
+    ocr: AutoPageOcr(
+      latin: MlKitLatinReader(),
+      arabicScript: const TesseractArabicScriptReader(),
+    ),
+  );
   final library = PdfLibraryController(
     store: FilePdfLibraryStore(),
-    extractor: const PdfrxTextExtractor(),
+    extractor: extractor,
     modelFiles: EmbeddingModelStore(client: client),
   );
   final newsGroups = NewsGroupsController(
@@ -62,6 +72,7 @@ void main() {
       pdfLibrary: library,
       chatRepository: chat,
       study: study,
+      pdfReader: PdfDigestReader(extractor: extractor),
       sync: DriveSync(
         auth: GoogleDriveAuth(serverClientId: googleClientId),
         client: client,

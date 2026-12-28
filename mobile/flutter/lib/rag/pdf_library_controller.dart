@@ -250,8 +250,8 @@ class PdfLibraryController extends ChangeNotifier {
           .length;
       if (chunks.isEmpty || pagesWithText < pages.length * 0.2) {
         throw const PdfReadException(
-          'This PDF has little or no selectable text. Scanned PDFs are not '
-          'supported yet.',
+          'Little text could be read from this PDF, even with OCR. Scanned '
+          'pages need to be clear, in English, Urdu or Arabic.',
         );
       }
 

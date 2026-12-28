@@ -73,6 +73,58 @@ void main() {
     client.close();
   });
 
+  test('sends text read on the phone and adds the pages note', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/digest/text');
+      final body = jsonDecode(utf8.decode(request.bodyBytes));
+      expect(body['filename'], 'کتاب.pdf');
+      expect(body['detail_level'], 'medium');
+      expect((body['text'] as String).length, maxDigestTextChars);
+      expect(body['text'], startsWith('فارمیسی'));
+      return http.Response.bytes(
+        utf8.encode(
+          jsonEncode({
+            'filename': 'کتاب.pdf',
+            'detail_level': 'medium',
+            'title': 'Pharmacy',
+            'summary': '- Main point',
+          }),
+        ),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    final api = GistBoxApi(baseUrl: 'https://api.example.test', client: client);
+    final result = await api.digestText(
+      fileName: 'کتاب.pdf',
+      text: '  فارمیسی ${'x' * 20000}',
+      detailLevel: DigestDetailLevel.medium,
+      note: 'Based on the first 3 of 77 pages.',
+    );
+
+    expect(result.filename, 'کتاب.pdf');
+    expect(
+      result.summary,
+      '_Based on the first 3 of 77 pages._\n\n- Main point',
+    );
+    client.close();
+  });
+
+  test('refuses to send empty text', () async {
+    final client = MockClient((_) async => fail('nothing should be sent'));
+    final api = GistBoxApi(baseUrl: 'https://api.example.test', client: client);
+
+    await expectLater(
+      api.digestText(
+        fileName: 'a.pdf',
+        text: '   ',
+        detailLevel: DigestDetailLevel.short,
+      ),
+      throwsA(isA<DigestApiException>()),
+    );
+  });
+
   test('accepts PDFs larger than the previous 10 MB limit', () async {
     final client = MockClient(
       (_) async => http.Response(

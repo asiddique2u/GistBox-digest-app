@@ -98,7 +98,7 @@ void main() {
     expect(store.vectors[id], hasLength(total));
   });
 
-  test('rejects scanned PDFs without adding them', () async {
+  test('rejects PDFs whose pages OCR could not read', () async {
     extractor.pages = ['', '  ', pageText('cover'), '', '', '', '', '', '', ''];
     final controller = library();
     await controller.load();
@@ -109,7 +109,7 @@ void main() {
         isA<PdfReadException>().having(
           (e) => e.message,
           'message',
-          contains('Scanned PDFs'),
+          contains('even with OCR'),
         ),
       ),
     );

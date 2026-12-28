@@ -4,8 +4,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:gistbox_mobile/data/gistbox_api.dart';
+import 'package:gistbox_mobile/data/pdf_digest_reader.dart';
 import 'package:gistbox_mobile/data/json_digest_history_store.dart';
 import 'package:gistbox_mobile/models/digest_record.dart';
+import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
 import 'package:gistbox_mobile/screens/digest_result_screen.dart';
 import 'package:gistbox_mobile/screens/history_screen.dart';
 
@@ -17,10 +19,15 @@ class DigestHomeScreen extends StatefulWidget {
     required this.digestRepository,
     required this.historyStore,
     this.syncAction,
+    this.pdfReader,
   });
 
   final DigestRepository digestRepository;
   final DigestHistoryStore historyStore;
+
+  /// Reads PDFs on the phone, scanned ones with OCR, so only their text is
+  /// sent. Without it the whole PDF is uploaded.
+  final PdfDigestReader? pdfReader;
 
   /// The Google Drive sync button, shown in the top bar.
   final Widget? syncAction;
@@ -38,6 +45,7 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
   String? _pdfName;
   String? _errorMessage;
   bool _isSubmitting = false;
+  String? _progress;
 
   @override
   void dispose() {
@@ -121,24 +129,54 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
 
     DigestRecord record;
     try {
-      record = _sourceMode == _SourceMode.link
-          ? await widget.digestRepository.digestUrl(
-              url: _urlController.text.trim(),
-              detailLevel: _detailLevel,
-            )
-          : await widget.digestRepository.digestPdf(
-              fileName: _pdfName!,
-              bytes: _pdfBytes!,
-              detailLevel: _detailLevel,
-            );
+      final reader = widget.pdfReader;
+      if (_sourceMode == _SourceMode.link) {
+        record = await widget.digestRepository.digestUrl(
+          url: _urlController.text.trim(),
+          detailLevel: _detailLevel,
+        );
+      } else if (reader != null) {
+        setState(() => _progress = 'Reading the PDF…');
+        final read = await reader.read(
+          _pdfBytes!,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _progress = 'Reading page $done of $total…');
+            }
+          },
+        );
+        if (mounted) {
+          setState(() => _progress = 'Creating digest…');
+        }
+        record = await widget.digestRepository.digestText(
+          fileName: _pdfName!,
+          text: read.text,
+          detailLevel: _detailLevel,
+          note: read.note,
+        );
+      } else {
+        record = await widget.digestRepository.digestPdf(
+          fileName: _pdfName!,
+          bytes: _pdfBytes!,
+          detailLevel: _detailLevel,
+        );
+      }
     } on DigestApiException catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = error.message);
+      }
+      return;
+    } on PdfReadException catch (error) {
       if (mounted) {
         setState(() => _errorMessage = error.message);
       }
       return;
     } finally {
       if (mounted) {
-        setState(() => _isSubmitting = false);
+        setState(() {
+          _isSubmitting = false;
+          _progress = null;
+        });
       }
     }
 
@@ -336,7 +374,7 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
                               : const Icon(Icons.auto_awesome_outlined),
                           label: Text(
                             _isSubmitting
-                                ? 'Creating digest…'
+                                ? _progress ?? 'Creating digest…'
                                 : 'Create digest',
                           ),
                         ),
@@ -345,8 +383,10 @@ class _DigestHomeScreenState extends State<DigestHomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'PDFs are sent to GistBox for processing and are not kept in your on-device history.',
+                Text(
+                  widget.pdfReader == null
+                      ? 'PDFs are sent to GistBox for processing and are not kept in your on-device history.'
+                      : 'PDFs are read on your phone, scanned pages too; only their text is sent to GistBox.',
                   style: TextStyle(color: Color(0xFF748078), fontSize: 13),
                 ),
               ],

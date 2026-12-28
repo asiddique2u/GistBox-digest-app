@@ -73,4 +73,12 @@ class PendingDigestRepository implements DigestRepository {
     required List<int> bytes,
     required DigestDetailLevel detailLevel,
   }) => throw UnimplementedError();
+
+  @override
+  Future<DigestRecord> digestText({
+    required String fileName,
+    required String text,
+    required DigestDetailLevel detailLevel,
+    String? note,
+  }) => throw UnimplementedError();
 }

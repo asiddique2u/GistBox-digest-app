@@ -21,7 +21,19 @@ abstract interface class DigestRepository {
     required List<int> bytes,
     required DigestDetailLevel detailLevel,
   });
+
+  /// Digests text already read on the phone, such as a scanned PDF read with
+  /// OCR. [note], when given, is shown at the top of the digest.
+  Future<DigestRecord> digestText({
+    required String fileName,
+    required String text,
+    required DigestDetailLevel detailLevel,
+    String? note,
+  });
 }
+
+/// The most text sent for one digest; GistBox reads only the start of it.
+const maxDigestTextChars = 12000;
 
 class DigestApiException implements Exception {
   const DigestApiException(this.message);
@@ -99,6 +111,43 @@ class GistBoxApi implements DigestRepository {
       bodyBytes: bytes.length,
     );
     return _parseDigestResponse(response);
+  }
+
+  @override
+  Future<DigestRecord> digestText({
+    required String fileName,
+    required String text,
+    required DigestDetailLevel detailLevel,
+    String? note,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      throw const DigestApiException('No text could be read from this PDF.');
+    }
+    final body = jsonEncode({
+      'filename': fileName,
+      'text': trimmed.length > maxDigestTextChars
+          ? trimmed.substring(0, maxDigestTextChars)
+          : trimmed,
+      'detail_level': detailLevel.wireValue,
+    });
+    final response = await _send(
+      '/digest/text',
+      (endpoint) => http.Request('POST', endpoint)
+        ..headers['content-type'] = 'application/json; charset=utf-8'
+        ..body = body,
+    );
+    final record = _parseDigestResponse(response);
+    if (note == null || note.trim().isEmpty) {
+      return record;
+    }
+    return DigestRecord(
+      filename: record.filename,
+      detailLevel: record.detailLevel,
+      title: record.title,
+      summary: '_${note.trim()}_\n\n${record.summary}',
+      savedAt: record.savedAt,
+    );
   }
 
   Future<http.Response> _send(

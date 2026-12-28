@@ -97,6 +97,7 @@ class FakeExtractor implements PdfTextExtractor {
     void Function(int donePages, int totalPages)? onProgress,
     int firstPage = 1,
     int? pageLimit,
+    int? stopAfterChars,
   }) async {
     if (error != null) {
       throw error!;
@@ -104,10 +105,17 @@ class FakeExtractor implements PdfTextExtractor {
     final selected = pageLimit == null
         ? pages
         : pages.skip(firstPage - 1).take(pageLimit).toList();
-    for (var i = 0; i < selected.length; i++) {
-      onProgress?.call(i + 1, selected.length);
+    final read = <String>[];
+    var chars = 0;
+    for (final page in selected) {
+      read.add(page);
+      chars += page.trim().length;
+      onProgress?.call(read.length, selected.length);
+      if (stopAfterChars != null && chars >= stopAfterChars) {
+        break;
+      }
     }
-    return selected;
+    return read;
   }
 }
 

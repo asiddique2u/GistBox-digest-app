@@ -1,3 +1,8 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:gistbox_mobile/rag/page_ocr.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 class PdfReadException implements Exception {
@@ -46,19 +51,38 @@ abstract interface class PdfTextExtractor {
 
   /// The text of each page read. With [pageLimit], only that many pages are
   /// read, starting at the 1-based [firstPage]; otherwise all of them.
+  /// With [stopAfterChars], reading stops once the pages read hold that much
+  /// text, so fewer pages than asked for may come back. Scanned pages are read
+  /// with OCR when the extractor has it.
   Future<List<String>> extractPages(
     String path, {
     void Function(int donePages, int totalPages)? onProgress,
     int firstPage = 1,
     int? pageLimit,
+    int? stopAfterChars,
   });
 }
 
 class PdfrxTextExtractor implements PdfTextExtractor {
-  const PdfrxTextExtractor({this.maxPages = 2000, this.maxBookmarks = 400});
+  const PdfrxTextExtractor({
+    this.maxPages = 2000,
+    this.maxBookmarks = 400,
+    this.ocr,
+  });
 
   final int maxPages;
   final int maxBookmarks;
+
+  /// Reads pages that are images, such as scanned books. Without it those
+  /// pages come back empty.
+  final PageOcr? ocr;
+
+  /// A page with less selectable text than this is treated as scanned.
+  static const minSelectableChars = 50;
+
+  /// The longest side of a page image given to OCR, in pixels: about 250 dpi
+  /// on an A4 page, enough for small print without using too much memory.
+  static const ocrImageSide = 2400.0;
 
   @override
   Future<List<PdfBookmark>> extractBookmarks(String path) async {
@@ -96,6 +120,7 @@ class PdfrxTextExtractor implements PdfTextExtractor {
     void Function(int donePages, int totalPages)? onProgress,
     int firstPage = 1,
     int? pageLimit,
+    int? stopAfterChars,
   }) async {
     await pdfrxFlutterInitialize();
     final PdfDocument document;
@@ -124,9 +149,40 @@ class PdfrxTextExtractor implements PdfTextExtractor {
         );
       }
       final texts = <String>[];
-      for (final page in pages) {
-        texts.add((await page.loadText())?.fullText ?? '');
-        onProgress?.call(texts.length, pages.length);
+      var chars = 0;
+      Directory? scratch;
+      final memory = OcrMemory();
+      try {
+        for (final page in pages) {
+          var text = (await page.loadText())?.fullText ?? '';
+          final reader = ocr;
+          if (reader != null && text.trim().length < minSelectableChars) {
+            scratch ??= await (await getTemporaryDirectory()).createTemp(
+              'gistbox-ocr-',
+            );
+            final scanned = await _readScannedPage(
+              page,
+              reader,
+              scratch,
+              memory,
+            );
+            if (scanned.trim().length > text.trim().length) {
+              text = scanned;
+            }
+          }
+          texts.add(text);
+          chars += text.trim().length;
+          onProgress?.call(texts.length, pages.length);
+          if (stopAfterChars != null && chars >= stopAfterChars) {
+            break;
+          }
+        }
+      } finally {
+        try {
+          await scratch?.delete(recursive: true);
+        } on FileSystemException {
+          // Only temporary page images; the system clears them later.
+        }
       }
       return texts;
     } on PdfReadException {
@@ -135,6 +191,49 @@ class PdfrxTextExtractor implements PdfTextExtractor {
       throw const PdfReadException('The text of this PDF could not be read.');
     } finally {
       await document.dispose();
+    }
+  }
+}
+
+/// Renders [page] to a PNG in [scratch] and reads it with [reader]. A page that
+/// cannot be rendered or read counts as having no text.
+Future<String> _readScannedPage(
+  PdfPage page,
+  PageOcr reader,
+  Directory scratch,
+  OcrMemory memory,
+) async {
+  final scale =
+      PdfrxTextExtractor.ocrImageSide /
+      (page.width > page.height ? page.width : page.height);
+  final width = (page.width * scale).roundToDouble();
+  final height = (page.height * scale).roundToDouble();
+  PdfImage? rendered;
+  ui.Image? image;
+  final file = File('${scratch.path}/page-${page.pageNumber}.png');
+  try {
+    rendered = await page.render(
+      fullWidth: width,
+      fullHeight: height,
+      backgroundColor: 0xffffffff,
+    );
+    if (rendered == null) {
+      return '';
+    }
+    image = await rendered.createImage();
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (png == null) {
+      return '';
+    }
+    await file.writeAsBytes(png.buffer.asUint8List(), flush: true);
+    return await reader.readPage(file.path, memory: memory);
+  } on Exception {
+    return '';
+  } finally {
+    image?.dispose();
+    rendered?.dispose();
+    if (await file.exists()) {
+      await file.delete();
     }
   }
 }
