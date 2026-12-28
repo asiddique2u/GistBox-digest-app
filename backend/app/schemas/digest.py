@@ -34,3 +34,15 @@ class DigestResponse(BaseModel):
                 "A digest response must include exactly one URL, URL list, or filename."
             )
         return self
+
+
+MAX_TEXT_DIGEST_CHARS = 50_000
+
+
+class TextDigestRequest(BaseModel):
+    """Text a client has already read from a file, such as a PDF the phone
+    read with OCR. Only the file's name is kept, never a path."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    text: str = Field(min_length=1, max_length=MAX_TEXT_DIGEST_CHARS)
+    detail_level: DigestDetailLevel = "detailed"

@@ -23,7 +23,7 @@ from app.agent.research import (
 )
 from app.agent.study import StudyAgent, StudyUnavailableError
 from app.schemas.chat import ChatRequest
-from app.schemas.digest import DigestRequest, DigestResponse
+from app.schemas.digest import DigestRequest, DigestResponse, TextDigestRequest
 from app.schemas.study import (
     ExtractRequest,
     ExtractResponse,
@@ -34,7 +34,10 @@ from app.schemas.study import (
     ResearchRequest,
     ResearchResponse,
 )
-from app.services.content_digest import DigestGenerationError
+from app.services.content_digest import (
+    DigestGenerationError,
+    generate_digest_for_content,
+)
 from app.services.page_extract import PageIsPdf, extract_page_text
 from app.services.pdf_digest import (
     MAX_PDF_SIZE_MB,
@@ -140,6 +143,52 @@ def create_digest(
         response = DigestResponse(
             url=request.url,
             urls=request.urls,
+            detail_level=request.detail_level,
+            title=digest.title,
+            summary=digest.summary,
+        )
+        background_tasks.add_task(context.clear)
+        cleanup_scheduled = True
+        return response
+    finally:
+        if not cleanup_scheduled:
+            context.clear()
+
+
+@app.post(
+    "/digest/text",
+    response_model=DigestResponse,
+    response_model_exclude_none=True,
+)
+def create_text_digest(
+    request: TextDigestRequest, background_tasks: BackgroundTasks
+) -> DigestResponse:
+    """Digests text the client read itself, such as a scanned PDF the phone
+    read with OCR, so the file never has to be uploaded."""
+    filename = request.filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    text = request.text.strip()
+    if not filename or not text:
+        raise HTTPException(status_code=422, detail="Send the file's name and text.")
+    context = DigestRequestContext(
+        url="",
+        detail_level=request.detail_level,
+        source_type="pdf",
+    )
+    context.filename = filename
+    stem = filename.rsplit(".", 1)[0].strip() or "Uploaded file"
+    cleanup_scheduled = False
+    try:
+        try:
+            digest = generate_digest_for_content(
+                context=context,
+                title=stem[:120],
+                text=text,
+                article_type="pdf",
+            )
+        except DigestGenerationError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        response = DigestResponse(
+            filename=filename,
             detail_level=request.detail_level,
             title=digest.title,
             summary=digest.summary,
