@@ -8,6 +8,7 @@
  *   pack-<id>.json     {version: 1, pack: {...}}
  *   doc-<id>.json      {version: 1, document, chunks, bookmarks}
  *   doc-<id>.f32       search vectors, 384 little-endian floats per chunk
+ *   doc-<id>.pdf       the original PDF, so its pages can be shown
  * Every file has appProperties.updatedAt (milliseconds). For each item the
  * newer side wins; a deleted item leaves its .json with appProperties
  * deleted = "1", so the deletion reaches the other devices too.
@@ -15,7 +16,7 @@
 import { deleteBinary, deleteJson, getBinary, getJson, jsonKeys, putBinary, putJson } from "./db";
 import { DIMENSIONS, MODEL_ID } from "./embedder";
 import { entries, onLocalChange, setEntry, markChanged } from "./ledger";
-import { library, type StoredDocument } from "./library";
+import { library, pdfKey, type StoredDocument } from "./library";
 import { news, NEWS_KEY } from "./news";
 import { Observable } from "./observable";
 import { study } from "./study";
@@ -365,8 +366,37 @@ class DriveSync extends Observable {
         changedHere = true;
       }
     }
+    await this.syncOriginals(token, remote, await entries());
     if (changedHere) {
       await Promise.all([library.reload(), study.reload(), news.reload()]);
+    }
+  }
+
+  /**
+   * Original PDFs never change, so each one only has to reach the side
+   * that lacks it: uploaded when Drive has none, downloaded when this
+   * browser has none.
+   */
+  private async syncOriginals(
+    token: string,
+    remote: Map<string, RemoteFile>,
+    ledger: Record<string, { updatedAt: number; deleted?: boolean }>,
+  ): Promise<void> {
+    for (const key of await jsonKeys("doc-")) {
+      if (ledger[key]?.deleted) {
+        continue;
+      }
+      const id = key.slice(4);
+      const there = remote.get(`${key}.pdf`);
+      const here = await getBinary(pdfKey(id)).catch(() => undefined);
+      if (here && !there) {
+        await this.upload(token, `${key}.pdf`, undefined, new Blob([here], { type: "application/pdf" }), {
+          updatedAt: String(ledger[key]?.updatedAt ?? Date.now()),
+        });
+      } else if (!here && there) {
+        const data = await (await this.download(token, there)).arrayBuffer();
+        await putBinary(pdfKey(id), data).catch(() => undefined);
+      }
     }
   }
 
@@ -386,6 +416,7 @@ class DriveSync extends Observable {
         deleted: "1",
       });
       await this.remove(token, vectors);
+      await this.remove(token, remote.get(`${key}.pdf`));
       return;
     }
     const value = await getJson<unknown>(key);
@@ -424,6 +455,9 @@ class DriveSync extends Observable {
     if (file.deleted) {
       await deleteJson(key).catch(() => undefined);
       await deleteBinary(key).catch(() => undefined);
+      if (key.startsWith("doc-")) {
+        await deleteBinary(pdfKey(key.slice(4))).catch(() => undefined);
+      }
       await setEntry(key, { updatedAt: file.updatedAt, deleted: true });
       return;
     }

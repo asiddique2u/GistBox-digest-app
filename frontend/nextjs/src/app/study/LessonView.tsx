@@ -2,10 +2,11 @@
 
 import { ArrowLeft, Check, LoaderCircle, MessageSquare, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Passages } from "@/components/Passages";
-import { location } from "@/lib/library";
+import { library, location } from "@/lib/library";
+import { sourceHref } from "@/lib/sources";
 import { study } from "@/lib/study";
 import { pagesLabel, type StudyPack } from "@/lib/study-models";
 
@@ -13,7 +14,6 @@ export function LessonView({ pack, topicId }: { pack: StudyPack; topicId: string
   const topic = pack.outline.find((t) => t.id === topicId);
   const saved = pack.lessons[topicId];
   const draft = study.lessonDraft(pack.id, topicId);
-  const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
     if (topic && !pack.lessons[topicId] && !study.lessonDraft(pack.id, topicId)) {
@@ -27,11 +27,15 @@ export function LessonView({ pack, topicId }: { pack: StudyPack; topicId: string
   const studied = !!pack.progress[topicId]?.studied;
   const markdown = saved?.markdown ?? draft?.markdown ?? "";
   const passages = saved
-    ? saved.sources.map((s) => ({ title: s.documentTitle, location: s.location, text: s.text }))
+    ? saved.sources.map((s) => ({
+        title: s.documentTitle,
+        location: s.location,
+        href: sourceHref(library.documentById(s.documentId), s.page),
+      }))
     : (draft?.sources ?? []).map((hit) => ({
         title: hit.document.title,
         location: location(hit.document, hit.chunk.p),
-        text: hit.chunk.t,
+        href: sourceHref(hit.document, hit.chunk.p),
       }));
   const pages = pagesLabel(topic);
 
@@ -72,7 +76,11 @@ export function LessonView({ pack, topicId }: { pack: StudyPack; topicId: string
           </p>
         ) : null}
         {markdown ? (
-          <Markdown onCite={setOpen} sourceCount={passages.length} text={markdown} />
+          <Markdown
+            citeHref={(number) => passages[number - 1]?.href ?? null}
+            sourceCount={passages.length}
+            text={markdown}
+          />
         ) : draft?.state === "writing" ? (
           <p className="muted">
             <LoaderCircle className="spin" size={14} /> Writing the lesson…
@@ -86,7 +94,7 @@ export function LessonView({ pack, topicId }: { pack: StudyPack; topicId: string
             </button>
           </p>
         ) : null}
-        <Passages onToggle={setOpen} open={open} passages={passages} />
+        <Passages passages={passages} />
       </article>
       {saved ? (
         <div className="row-wrap">
