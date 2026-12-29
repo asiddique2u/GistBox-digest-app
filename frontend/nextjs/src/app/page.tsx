@@ -15,6 +15,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { AppHeader } from "@/components/AppHeader";
+import { browserOcr } from "@/lib/ocr";
+import {
+  MIN_OCR_CONFIDENCE,
+  PdfReadError,
+  readPdf,
+  UNREADABLE_SCAN_MESSAGE,
+} from "@/lib/pdf";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRef, useState, type FormEvent } from "react";
@@ -36,6 +43,10 @@ type SourceMode = "url" | "pdf";
 const MAX_PDF_SIZE_MB = 100;
 const MAX_PDF_BYTES = MAX_PDF_SIZE_MB * 1024 * 1024;
 const MAX_URLS = 10;
+/** Reading stops once the pages hold this much text; digests use the start. */
+const PDF_CHAR_BUDGET = 9_000;
+/** The most text sent for one PDF. */
+const MAX_DIGEST_TEXT_CHARS = 12_000;
 const BUSY_RETRY_DELAY_MS = 5_000;
 const SERVICE_BUSY_MESSAGE = "GistBox is busy. Try again in a minute.";
 const SERVICE_BUSY_STATUSES = new Set([429, 502, 503, 504]);
@@ -125,6 +136,7 @@ export default function Home() {
   const [detailLevel, setDetailLevel] = useState<DetailLevel>("detailed");
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
@@ -138,6 +150,7 @@ export default function Home() {
 
     let targetUrl = "/api/digest";
     let requestInit: RequestInit;
+    let pdfNote: string | null = null;
 
     if (sourceMode === "url") {
       const inputUrls = url
@@ -192,27 +205,49 @@ export default function Home() {
         return;
       }
 
-      const backendBaseUrl =
-        process.env.NEXT_PUBLIC_DIGEST_API_URL ??
-        (process.env.NODE_ENV === "production"
-          ? null
-          : "http://127.0.0.1:8000");
-      if (!backendBaseUrl) {
-        setError("The PDF upload service URL is not configured.");
-        return;
-      }
-
+      // The PDF is read here, scanned pages too; only its text is sent.
+      setIsLoading(true);
+      setProgress("Reading the PDF…");
       try {
-        targetUrl = new URL("/digest/pdf", backendBaseUrl).toString();
-      } catch {
-        setError("The PDF upload service URL is misconfigured.");
+        const { pages, totalPages, ocrConfidence } = await readPdf(await pdfFile.arrayBuffer(), {
+          ocr: browserOcr(),
+          stopAfterChars: PDF_CHAR_BUDGET,
+          onProgress: (done, total) => setProgress(`Reading page ${done} of ${total}…`),
+        });
+        const text = pages.map((page) => page.trim()).filter(Boolean).join("\n\n");
+        if (ocrConfidence !== null && ocrConfidence < MIN_OCR_CONFIDENCE) {
+          throw new PdfReadError(UNREADABLE_SCAN_MESSAGE);
+        }
+        if (text.length < 50) {
+          throw new PdfReadError(
+            "No text could be read from this PDF, even with OCR. Scanned pages need to be clear, in English, Urdu or Arabic.",
+          );
+        }
+        pdfNote =
+          pages.length < totalPages
+            ? `Based on the first ${pages.length} of ${totalPages} pages.`
+            : null;
+        targetUrl = "/api/gistbox/digest/text";
+        requestInit = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: pdfFile.name,
+            text: text.slice(0, MAX_DIGEST_TEXT_CHARS),
+            detail_level: detailLevel,
+          }),
+        };
+      } catch (caughtError) {
+        setError(
+          caughtError instanceof PdfReadError
+            ? caughtError.message
+            : "This PDF could not be read. Try another file.",
+        );
+        setIsLoading(false);
+        setProgress(null);
         return;
       }
-
-      const formData = new FormData();
-      formData.append("file", pdfFile);
-      formData.append("detail_level", detailLevel);
-      requestInit = { method: "POST", body: formData };
+      setProgress(null);
     }
 
     setIsLoading(true);
@@ -242,7 +277,9 @@ export default function Home() {
         throw new Error("The digest service returned an unexpected response.");
       }
 
-      setDigest(payload);
+      setDigest(
+        pdfNote ? { ...payload, summary: `_${pdfNote}_\n\n${payload.summary}` } : payload,
+      );
     } catch (caughtError) {
       setError(
         caughtError instanceof Error
@@ -251,6 +288,7 @@ export default function Home() {
       );
     } finally {
       setIsLoading(false);
+      setProgress(null);
     }
   }
 
@@ -438,8 +476,8 @@ export default function Home() {
           ) : (
             <p className="field-hint" id="pdf-hint">
               <span className="hint-dot" />
-              PDF up to {MAX_PDF_SIZE_MB} MB and 20 pages; scanned pages use
-              OCR
+              PDF up to {MAX_PDF_SIZE_MB} MB, read in your browser, scanned
+              pages too; only its text is sent to GistBox
             </p>
           )}
 
@@ -484,7 +522,7 @@ export default function Home() {
             {isLoading ? (
               <>
                 <LoaderCircle className="spin" size={19} />
-                <span>Making your digest…</span>
+                <span>{progress ?? "Making your digest…"}</span>
               </>
             ) : (
               <>
@@ -548,7 +586,7 @@ export default function Home() {
                 <Sparkles size={22} />
               </div>
               <p className="loading-eyebrow">READING THE SOURCE</p>
-              <h2>Finding the signal…</h2>
+              <h2>{progress ?? "Finding the signal…"}</h2>
               <p className="loading-copy">
                 Pulling together the ideas, context, and useful details.
               </p>

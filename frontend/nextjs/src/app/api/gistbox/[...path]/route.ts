@@ -3,7 +3,15 @@ import { fetchBackend, NoBackendError } from "@/lib/backend";
 // Research, lessons and quizzes can take a few minutes.
 export const maxDuration = 300;
 
-const POST_PATHS = new Set(["chat", "research", "outline", "extract", "quiz", "digest"]);
+const POST_PATHS = new Set([
+  "chat",
+  "research",
+  "outline",
+  "extract",
+  "quiz",
+  "digest",
+  "digest/text",
+]);
 const BUSY_STATUSES = new Set([429, 502, 503, 504]);
 const BUSY_MESSAGE = "GistBox is busy. Try again in a minute.";
 
