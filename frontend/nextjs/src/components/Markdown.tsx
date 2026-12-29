@@ -14,11 +14,12 @@ function linkCitations(markdown: string, count: number): string {
 export function Markdown({
   text,
   sourceCount = 0,
-  onCite,
+  citeHref,
 }: {
   text: string;
   sourceCount?: number;
-  onCite?: (number: number) => void;
+  /** The original page a citation number links to, opened in a new tab. */
+  citeHref?: (number: number) => string | null;
 }) {
   return (
     <div className="markdown-content">
@@ -27,14 +28,13 @@ export function Markdown({
           a: ({ href, children }) => {
             const cite = href?.match(/^#cite-(\d+)$/);
             if (cite) {
-              return (
-                <button
-                  className="cite-button"
-                  onClick={() => onCite?.(Number(cite[1]))}
-                  type="button"
-                >
+              const target = citeHref?.(Number(cite[1]));
+              return target ? (
+                <a className="cite-button" href={target} rel="noopener" target="_blank">
                   {children}
-                </button>
+                </a>
+              ) : (
+                <span className="cite-button">{children}</span>
               );
             }
             return (

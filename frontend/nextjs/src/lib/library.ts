@@ -1,8 +1,9 @@
 /**
  * The PDFs and web pages the student can ask about, kept in the browser.
  * Each document is stored as "doc-<id>": its details, text chunks and
- * bookmarks as JSON, and its search vectors as binary. The format matches
- * the phone's, so Google Drive sync can move documents between them.
+ * bookmarks as JSON, and its search vectors as binary. A PDF's original file
+ * is kept as "pdf-<id>", so its pages can be shown. The format matches the
+ * phone's, so Google Drive sync can move documents between them.
  */
 import { chunkPages, cleanPageText, sections, type TextChunk } from "./chunker";
 import { deleteBinary, deleteJson, getBinary, getJson, jsonKeys, putBinary, putJson } from "./db";
@@ -46,6 +47,11 @@ const BATCH = 16;
 
 export function docKey(id: string): string {
   return `doc-${id}`;
+}
+
+/** The binary-store key of a PDF's original file. */
+export function pdfKey(id: string): string {
+  return `pdf-${id}`;
 }
 
 export function location(document: LibraryDocument, page: number): string {
@@ -186,9 +192,15 @@ class Library extends Observable {
           "Little text could be read from this PDF, even with OCR. Scanned pages need to be clear, in English, Urdu or Arabic.",
         );
       }
+      const id = newId();
+      // Kept so its pages can be shown; without room, Ask still works.
+      const savedOriginal = await putBinary(pdfKey(id), data).then(
+        () => true,
+        () => false,
+      );
       return await this.addDocument(
         {
-          id: newId(),
+          id,
           title: cleanTitle(options.title) ?? titleFor(fileName),
           pageCount: pages.length,
           chunkCount: chunks.length,
@@ -199,7 +211,12 @@ class Library extends Observable {
         },
         chunks,
         bookmarks,
-      );
+      ).catch(async (error: unknown) => {
+        if (savedOriginal) {
+          await deleteBinary(pdfKey(id)).catch(() => undefined);
+        }
+        throw error;
+      });
     } finally {
       this.adding = null;
       this.notify();
@@ -262,7 +279,13 @@ class Library extends Observable {
     this.notify();
     await deleteJson(docKey(id)).catch(() => undefined);
     await deleteBinary(docKey(id)).catch(() => undefined);
+    await deleteBinary(pdfKey(id)).catch(() => undefined);
     await markDeleted(docKey(id));
+  }
+
+  /** The original PDF file, when this browser has it. */
+  async original(id: string): Promise<ArrayBuffer | undefined> {
+    return getBinary(pdfKey(id)).catch(() => undefined);
   }
 
   retryIndexing(): void {

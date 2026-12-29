@@ -169,3 +169,54 @@ async function readScannedPage(page: PdfPage, ocr: PageOcr, memory: OcrMemory): 
     canvas.height = 0;
   }
 }
+
+/** An open PDF whose pages can be drawn, for showing a source page. */
+export type PdfPages = {
+  pageCount: number;
+  /** Draws a page at the given CSS width, sharp on high-density screens. */
+  render(pageNumber: number, canvas: HTMLCanvasElement, cssWidth: number): Promise<void>;
+  close(): Promise<void>;
+};
+
+export async function openPdfPages(data: ArrayBuffer): Promise<PdfPages> {
+  const lib = await pdfjs();
+  const task = lib.getDocument({ data: new Uint8Array(data.slice(0)) });
+  let pdf;
+  try {
+    pdf = await task.promise;
+  } catch {
+    await task.destroy();
+    throw new PdfReadError("This PDF could not be opened.");
+  }
+  const opened = pdf;
+  let drawing: { cancel(): void } | null = null;
+  return {
+    pageCount: opened.numPages,
+    async render(pageNumber, canvas, cssWidth) {
+      drawing?.cancel();
+      const page = await opened.getPage(Math.min(Math.max(1, pageNumber), opened.numPages));
+      const base = page.getViewport({ scale: 1 });
+      const ratio = window.devicePixelRatio || 1;
+      const viewport = page.getViewport({ scale: (cssWidth * ratio) / base.width });
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${(cssWidth * base.height) / base.width}px`;
+      const task = page.render({ canvas, viewport, background: "#ffffff" });
+      drawing = task;
+      try {
+        await task.promise;
+      } catch (error) {
+        if (!(error instanceof Error && error.name === "RenderingCancelledException")) {
+          throw error;
+        }
+      } finally {
+        if (drawing === task) {
+          drawing = null;
+        }
+        page.cleanup();
+      }
+    },
+    close: () => task.destroy(),
+  };
+}

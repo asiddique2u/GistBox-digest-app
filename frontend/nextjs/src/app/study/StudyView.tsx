@@ -61,7 +61,11 @@ export function StudyView() {
         </Link>
         <h1>Ask about {pack.topic}</h1>
         <div className="card">
-          <ChatPanel documentIds={documentIds(pack)} placeholder={`Ask about ${pack.topic}`} />
+          <ChatPanel
+            documentIds={documentIds(pack)}
+            packId={pack.id}
+            placeholder={`Ask about ${pack.topic}`}
+          />
         </div>
       </section>
     );

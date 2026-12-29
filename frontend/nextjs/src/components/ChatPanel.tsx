@@ -3,8 +3,11 @@
 import { LoaderCircle, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, ask, wakeUp, type ChatTurn } from "@/lib/api";
+import { contentsAnswer, isContentsQuestion } from "@/lib/contents";
 import { warmUp } from "@/lib/embedder";
 import { library, location, type SearchHit } from "@/lib/library";
+import { sourceHref } from "@/lib/sources";
+import { StudyError } from "@/lib/study";
 import { Markdown } from "./Markdown";
 import { Passages } from "./Passages";
 
@@ -39,17 +42,16 @@ function history(exchanges: Exchange[]): ChatTurn[] {
 /** Questions and answers about a set of documents, with cited sources. */
 export function ChatPanel({
   documentIds,
+  packId,
   placeholder = "Ask a question about your PDFs",
 }: {
   documentIds: Set<string> | undefined;
+  /** In a study pack, "contents" lists the pack's topics. */
+  packId?: string;
   placeholder?: string;
 }) {
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [input, setInput] = useState("");
-  const [openSource, setOpenSource] = useState<{ index: number; number: number | null }>({
-    index: -1,
-    number: null,
-  });
   const end = useRef<HTMLDivElement>(null);
   const busy = exchanges.some((e) => e.state === "searching" || e.state === "answering");
 
@@ -67,6 +69,22 @@ export function ChatPanel({
     const exchange: Exchange = { question, answer: "", sources: [], state: "searching" };
     const update = () => setExchanges([...earlier, { ...exchange }]);
     update();
+    if (isContentsQuestion(question)) {
+      exchange.state = "answering";
+      update();
+      try {
+        exchange.answer = await contentsAnswer({ documentIds, packId });
+        exchange.state = "done";
+      } catch (error) {
+        exchange.state = "failed";
+        exchange.error =
+          error instanceof StudyError || error instanceof ApiError
+            ? error.message
+            : "The contents could not be listed. Try again.";
+      }
+      update();
+      return;
+    }
     try {
       const hits = await library.search(question, { documentIds });
       if (!hits.length) {
@@ -112,7 +130,8 @@ export function ChatPanel({
       <div className="chat-log" aria-live="polite">
         {exchanges.length === 0 ? (
           <p className="muted">
-            Answers come only from your documents, with numbered citations you can open.
+            Answers come only from your documents, with numbered citations that open the
+            original pages. Ask &ldquo;contents&rdquo; to see the topics covered.
           </p>
         ) : null}
         {exchanges.map((exchange, index) => (
@@ -126,7 +145,10 @@ export function ChatPanel({
               ) : null}
               {exchange.answer ? (
                 <Markdown
-                  onCite={(number) => setOpenSource({ index, number })}
+                  citeHref={(number) => {
+                    const hit = exchange.sources[number - 1];
+                    return hit ? sourceHref(hit.document, hit.chunk.p) : null;
+                  }}
                   sourceCount={exchange.sources.length}
                   text={exchange.answer}
                 />
@@ -155,12 +177,10 @@ export function ChatPanel({
               ) : null}
               {exchange.state !== "searching" ? (
                 <Passages
-                  onToggle={(number) => setOpenSource({ index, number })}
-                  open={openSource.index === index ? openSource.number : null}
                   passages={exchange.sources.map((hit) => ({
                     title: hit.document.title,
                     location: location(hit.document, hit.chunk.p),
-                    text: hit.chunk.t,
+                    href: sourceHref(hit.document, hit.chunk.p),
                   }))}
                 />
               ) : null}

@@ -1,8 +1,10 @@
 "use client";
 
-import { ArrowLeft, Flag, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowLeft, ExternalLink, Flag, LoaderCircle, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { library } from "@/lib/library";
+import { sourceHref } from "@/lib/sources";
 import { study } from "@/lib/study";
 import { PASS_MARK, questionsFor, type QuizItem, type StudyPack } from "@/lib/study-models";
 
@@ -15,7 +17,6 @@ export function QuizView({ pack, topicId }: { pack: StudyPack; topicId: string }
   const [chosen, setChosen] = useState<number | null>(null);
   const [correct, setCorrect] = useState(0);
   const [finished, setFinished] = useState(false);
-  const [showPassage, setShowPassage] = useState(false);
   const generating = study.isGeneratingQuestions(pack.id, topicId);
   const error = study.quizError(pack.id, topicId);
 
@@ -38,7 +39,6 @@ export function QuizView({ pack, topicId }: { pack: StudyPack; topicId: string }
     setChosen(null);
     setCorrect(0);
     setFinished(false);
-    setShowPassage(false);
   }
 
   async function start(fresh = false) {
@@ -140,7 +140,6 @@ export function QuizView({ pack, topicId }: { pack: StudyPack; topicId: string }
     if (index + 1 < questions!.length) {
       setIndex(index + 1);
       setChosen(null);
-      setShowPassage(false);
       return;
     }
     await study.finishQuiz(pack.id, topicId, correct, questions!.length);
@@ -185,10 +184,17 @@ export function QuizView({ pack, topicId }: { pack: StudyPack; topicId: string }
               {chosen === item.answer ? "Right." : `Not quite. The answer is ${"ABCD"[item.answer]}.`}
             </p>
             {item.explanation ? <p>{item.explanation}</p> : null}
-            <button className="link-button" onClick={() => setShowPassage(!showPassage)} type="button">
-              {showPassage ? "Hide the source" : `Show the source (${item.passage.documentTitle}, ${item.passage.location})`}
-            </button>
-            {showPassage ? <p className="passage-text">{item.passage.text}</p> : null}
+            {(() => {
+              const href = sourceHref(library.documentById(item.passage.documentId), item.passage.page);
+              const label = `Source: ${item.passage.documentTitle}, ${item.passage.location}`;
+              return href ? (
+                <a className="link-button" href={href} rel="noopener" target="_blank">
+                  {label} <ExternalLink aria-hidden="true" size={12} />
+                </a>
+              ) : (
+                <p className="muted small">{label}</p>
+              );
+            })()}
             <div className="row-wrap">
               <button className="small-button" onClick={() => void next()} type="button">
                 {index + 1 < questions.length ? "Next question" : "See my score"}
