@@ -10,7 +10,14 @@ import { DIMENSIONS, embedPassages, embedQuery, MODEL_ID } from "./embedder";
 import { newId } from "./ids";
 import { markChanged, markDeleted } from "./ledger";
 import { Observable } from "./observable";
-import { readPdf, type Bookmark, PdfReadError } from "./pdf";
+import { browserOcr } from "./ocr";
+import {
+  MIN_OCR_CONFIDENCE,
+  readPdf,
+  type Bookmark,
+  PdfReadError,
+  UNREADABLE_SCAN_MESSAGE,
+} from "./pdf";
 
 export type LibraryDocument = {
   id: string;
@@ -160,19 +167,23 @@ class Library extends Observable {
     this.adding = { fileName, done: 0, total: 0 };
     this.notify();
     try {
-      const { pages, firstPage, bookmarks } = await readPdf(data, {
+      const { pages, firstPage, bookmarks, ocrConfidence } = await readPdf(data, {
         firstPage: options.firstPage,
         pageLimit: options.pageLimit,
+        ocr: browserOcr(),
         onProgress: (done, total) => {
           this.adding = { fileName, done, total };
           this.notify();
         },
       });
+      if (ocrConfidence !== null && ocrConfidence < MIN_OCR_CONFIDENCE) {
+        throw new PdfReadError(UNREADABLE_SCAN_MESSAGE);
+      }
       const chunks = chunkPages(pages, firstPage);
       const withText = pages.filter((p) => cleanPageText(p).length >= 50).length;
       if (chunks.length === 0 || withText < pages.length * 0.2) {
         throw new PdfReadError(
-          "This PDF has little or no selectable text. Scanned PDFs are not supported yet.",
+          "Little text could be read from this PDF, even with OCR. Scanned pages need to be clear, in English, Urdu or Arabic.",
         );
       }
       return await this.addDocument(
