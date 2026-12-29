@@ -1,7 +1,7 @@
-# Only the backend runs on Vercel from the repository root.
-mobile/
-frontend/
-docs/
+# Uploads skipped for the backend project, deployed from the repository root.
+# frontend/, mobile/ and docs/ stay: the website project builds from
+# frontend/nextjs, and the backend's vercel.json already keeps them out of
+# its function.
 backend/tests/
 **/__pycache__/
 .venv/
