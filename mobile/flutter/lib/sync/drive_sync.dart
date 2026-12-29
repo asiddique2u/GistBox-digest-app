@@ -108,6 +108,7 @@ class _LocalItem {
 ///   `pack-<id>.json`     {version: 1, pack: {...}}
 ///   `doc-<id>.json`      {version: 1, document, chunks, bookmarks}
 ///   `doc-<id>.f32`      search vectors, little-endian float32
+///   `doc-<id>.pdf`      the original PDF, so its pages can be shown
 /// Each file has appProperties.updatedAt (milliseconds); a deleted item
 /// keeps its .json with appProperties.deleted = "1".
 class DriveSync extends ChangeNotifier {
@@ -347,7 +348,42 @@ class DriveSync extends ChangeNotifier {
         }
       }
     }
+    await _syncOriginals(drive, remote);
     await _saveLedger();
+  }
+
+  /// Original PDFs never change, so each one only has to reach the side
+  /// that lacks it: uploaded when Drive has none, downloaded when this
+  /// phone has none.
+  Future<void> _syncOriginals(
+    DriveApi drive,
+    Map<String, RemoteFile> remote,
+  ) async {
+    for (final document in _library.documents) {
+      if (document.kind != DocumentKind.pdf) {
+        continue;
+      }
+      final key = 'doc-${document.id}';
+      if (_ledger[key]?.deleted ?? false) {
+        continue;
+      }
+      final there = remote['$key.pdf'];
+      final here = await _library.originalPath(document.id);
+      if (here != null && there == null) {
+        final bytes = await _library.originalBytes(document.id);
+        if (bytes == null) {
+          continue;
+        }
+        await drive.upload('$key.pdf', null, bytes, 'application/pdf', {
+          'updatedAt': '${_ledger[key]?.updatedAt ?? 1}',
+        });
+      } else if (here == null && there != null) {
+        await _library.saveSyncedOriginal(
+          document.id,
+          await drive.download(there),
+        );
+      }
+    }
   }
 
   static bool _isSyncKey(String key) =>
@@ -380,6 +416,7 @@ class DriveSync extends ChangeNotifier {
         {'updatedAt': time, 'deleted': '1'},
       );
       await drive.delete(vectorFile);
+      await drive.delete(remote['$key.pdf']);
       return;
     }
     Object? body;

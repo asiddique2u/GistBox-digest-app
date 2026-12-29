@@ -95,6 +95,7 @@ class PdfLibraryScreen extends StatelessWidget {
             library: library,
             chatRepository: chatRepository,
             documentId: documentId,
+            study: study,
           ),
         ),
       );

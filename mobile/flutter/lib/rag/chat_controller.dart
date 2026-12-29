@@ -21,14 +21,28 @@ class ChatExchange {
 typedef PassageSearch =
     Future<List<SearchHit>> Function(String question, Set<String>? documentIds);
 
+/// Answers a question without searching, such as "contents", or returns
+/// null to search as usual. Throws [DirectAnswerException] when it fails.
+typedef DirectAnswer = Future<String?> Function(String question);
+
+class DirectAnswerException implements Exception {
+  const DirectAnswerException(this.message);
+
+  final String message;
+}
+
 class ChatController extends ChangeNotifier {
   ChatController({
     required PassageSearch search,
     required ChatRepository repository,
     this.documentIds,
     this.historyExchanges = 2,
+    DirectAnswer? directAnswer,
   }) : _search = search,
-       _repository = repository;
+       _repository = repository,
+       _directAnswer = directAnswer;
+
+  final DirectAnswer? _directAnswer;
 
   final PassageSearch _search;
   final ChatRepository _repository;
@@ -79,6 +93,14 @@ class ChatController extends ChangeNotifier {
 
   Future<void> _answer(ChatExchange exchange, List<ChatTurn> history) async {
     try {
+      final direct = await _directAnswer?.call(exchange.question);
+      if (direct != null) {
+        exchange
+          ..answer = direct
+          ..state = AnswerState.done;
+        _notify();
+        return;
+      }
       final hits = await _search(exchange.question, documentIds);
       if (hits.isEmpty) {
         exchange
@@ -112,6 +134,10 @@ class ChatController extends ChangeNotifier {
       }
       exchange.state = AnswerState.done;
     } on ChatApiException catch (error) {
+      exchange
+        ..state = AnswerState.failed
+        ..error = error.message;
+    } on DirectAnswerException catch (error) {
       exchange
         ..state = AnswerState.failed
         ..error = error.message;

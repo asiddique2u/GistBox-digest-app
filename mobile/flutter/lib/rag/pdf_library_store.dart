@@ -15,7 +15,8 @@ enum DocumentKind {
 }
 
 /// A PDF or web page in the on-device library. Its text lives in chunks, and
-/// its vectors in a file next to them; the original file is not kept.
+/// its vectors in a file next to them. A PDF's original file is kept too, so
+/// its pages can be shown.
 class LibraryDocument {
   const LibraryDocument({
     required this.id,
@@ -135,6 +136,18 @@ abstract interface class PdfLibraryStore {
 
   /// The saved bookmarks, or none for documents added without them.
   Future<List<PdfBookmark>> loadBookmarks(String documentId);
+
+  /// Keeps a copy of the PDF at [sourcePath] as the document's original.
+  Future<void> copyOriginal(String documentId, String sourcePath);
+
+  /// Keeps [bytes] as the document's original PDF, from Google Drive sync.
+  Future<void> saveOriginal(String documentId, Uint8List bytes);
+
+  /// The path of the document's original PDF, or null when it isn't kept.
+  Future<String?> originalPath(String documentId);
+
+  /// The document's original PDF, or null when it isn't kept.
+  Future<Uint8List?> loadOriginal(String documentId);
 }
 
 class FilePdfLibraryStore implements PdfLibraryStore {
@@ -294,6 +307,37 @@ class FilePdfLibraryStore implements PdfLibraryStore {
       for (final bookmark in decoded['bookmarks']! as List<Object?>)
         if (bookmark is Map<String, Object?>) PdfBookmark.fromJson(bookmark),
     ];
+  }
+
+  Future<File> _originalFile(String documentId) async =>
+      File(await _documentPath(documentId, 'original.pdf'));
+
+  @override
+  Future<void> copyOriginal(String documentId, String sourcePath) async {
+    final file = await _originalFile(documentId);
+    await file.parent.create(recursive: true);
+    await File(sourcePath).copy(file.path);
+  }
+
+  @override
+  Future<void> saveOriginal(String documentId, Uint8List bytes) async {
+    final file = await _originalFile(documentId);
+    await file.parent.create(recursive: true);
+    final partial = File('${file.path}.part');
+    await partial.writeAsBytes(bytes, flush: true);
+    await partial.rename(file.path);
+  }
+
+  @override
+  Future<String?> originalPath(String documentId) async {
+    final file = await _originalFile(documentId);
+    return await file.exists() ? file.path : null;
+  }
+
+  @override
+  Future<Uint8List?> loadOriginal(String documentId) async {
+    final file = await _originalFile(documentId);
+    return await file.exists() ? file.readAsBytes() : null;
   }
 
   @override

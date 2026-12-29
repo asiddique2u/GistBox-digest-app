@@ -160,6 +160,7 @@ class _QuizScreenState extends State<QuizScreen> {
           generating: generating,
           onNewQuestions: () => _start(newQuestions: true),
           onDone: () => Navigator.of(context).pop(),
+          onOpenSource: (passage) => openPassage(context, _study, passage),
         );
       } else if (_questions.isEmpty) {
         body = Center(
@@ -197,6 +198,7 @@ class _QuizScreenState extends State<QuizScreen> {
           onChoose: _choose,
           onNext: _next,
           onReport: () => _report(_questions[_index]),
+          onOpenSource: (passage) => openPassage(context, _study, passage),
         );
       }
       return Scaffold(
@@ -222,7 +224,10 @@ class _QuestionView extends StatelessWidget {
     required this.onChoose,
     required this.onNext,
     required this.onReport,
+    required this.onOpenSource,
   });
+
+  final void Function(SavedPassage passage) onOpenSource;
 
   final QuizItem item;
   final int number;
@@ -286,8 +291,8 @@ class _QuestionView extends StatelessWidget {
                   spacing: 8,
                   children: [
                     TextButton.icon(
-                      onPressed: () => showPassageSheet(context, item.passage),
-                      icon: const Icon(Icons.article_outlined),
+                      onPressed: () => onOpenSource(item.passage),
+                      icon: const Icon(Icons.open_in_new),
                       label: Text(
                         'Source: ${item.passage.location} · '
                         '${item.passage.documentTitle}',
@@ -382,7 +387,10 @@ class _Results extends StatelessWidget {
     required this.generating,
     required this.onNewQuestions,
     required this.onDone,
+    required this.onOpenSource,
   });
+
+  final void Function(SavedPassage passage) onOpenSource;
 
   final int correct;
   final int total;
@@ -441,8 +449,8 @@ class _Results extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(item.explanation, style: theme.textTheme.bodySmall),
                     TextButton(
-                      onPressed: () => showPassageSheet(context, item.passage),
-                      child: Text('Read the source · ${item.passage.location}'),
+                      onPressed: () => onOpenSource(item.passage),
+                      child: Text('Open the source · ${item.passage.location}'),
                     ),
                   ],
                 ),

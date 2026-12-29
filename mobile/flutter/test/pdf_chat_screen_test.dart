@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/screens/pdf_chat_screen.dart';
 import 'package:gistbox_mobile/screens/pdf_library_screen.dart';
+import 'package:gistbox_mobile/screens/source_page_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'rag_fakes.dart';
@@ -74,10 +75,55 @@ void main() {
     expect(chat.sentPassages.single.first.page, 2);
     expect(find.text('[1] p. 2'), findsOneWidget);
 
-    await tester.tap(find.text('[1] p. 2'));
+    // The source opens its original page on top of the chat; the passage
+    // text itself isn't shown.
+    await tester.runAsync(() async {
+      await tester.tap(find.text('[1] p. 2'));
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final viewer = tester.widget<SourcePageScreen>(
+      find.byType(SourcePageScreen),
+    );
+    expect(viewer.page, 2);
+    expect(viewer.title, 'Washer manual');
+    expect(find.textContaining('This page explains warranty'), findsNothing);
+  });
+
+  testWidgets('says when the original page is not on the phone', (
+    tester,
+  ) async {
+    store.failOriginalSaves = true;
+    await pumpLibrary(tester);
+    await tester.runAsync(() async {
+      await library.addPdf(path: 'x.pdf', fileName: 'Washer manual.pdf');
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
     await tester.pumpAndSettle();
-    expect(find.text('[1] Page 2'), findsOneWidget);
-    expect(find.textContaining('This page explains warranty'), findsWidgets);
+    await tester.tap(find.text('Washer manual'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'How long is the warranty?');
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Send'));
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('[1] p. 2'));
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
+    await tester.pump();
+    expect(find.byType(SourcePageScreen), findsNothing);
+    expect(find.textContaining('isn’t saved on this phone'), findsOneWidget);
   });
 
   testWidgets('offers the model download before indexing', (tester) async {

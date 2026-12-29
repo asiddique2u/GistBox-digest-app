@@ -54,6 +54,8 @@ class StudyPackScreen extends StatelessWidget {
             chatRepository: chatRepository,
             documentIds: pack.documentIds,
             title: pack.topic,
+            study: study,
+            packId: packId,
           ),
         ),
       );

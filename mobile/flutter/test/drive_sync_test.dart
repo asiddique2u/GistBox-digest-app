@@ -256,7 +256,13 @@ void main() {
     );
     final hits = await library.search('photosynthesis chlorophyll');
     expect(hits, isNotEmpty);
-    expect(drive.files.length, 3);
+    // The document, its vectors, the pack and the original PDF.
+    expect(drive.files.length, 4);
+    expect(
+      await library.originalBytes(docId),
+      await first.setup.library.originalBytes(docId),
+    );
+    expect(await library.originalPath(docId), isNotNull);
   });
 
   test('changes and deletions go both ways, newest first', () async {

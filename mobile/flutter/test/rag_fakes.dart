@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -65,6 +66,7 @@ class FakeLibraryStore implements PdfLibraryStore {
 
   @override
   Future<void> deleteDocument(String documentId) async {
+    originals.remove(documentId);
     chunks.remove(documentId);
     vectors.remove(documentId);
     bookmarks.remove(documentId);
@@ -79,6 +81,30 @@ class FakeLibraryStore implements PdfLibraryStore {
   @override
   Future<List<PdfBookmark>> loadBookmarks(String documentId) async =>
       bookmarks[documentId] ?? const [];
+
+  /// Original PDFs kept, by document id.
+  final originals = <String, Uint8List>{};
+  bool failOriginalSaves = false;
+
+  @override
+  Future<void> copyOriginal(String documentId, String sourcePath) async {
+    if (failOriginalSaves) {
+      throw const FileSystemException('disk full');
+    }
+    originals[documentId] = Uint8List.fromList(utf8.encode('pdf:$sourcePath'));
+  }
+
+  @override
+  Future<void> saveOriginal(String documentId, Uint8List bytes) async =>
+      originals[documentId] = bytes;
+
+  @override
+  Future<String?> originalPath(String documentId) async =>
+      originals.containsKey(documentId) ? '/originals/$documentId.pdf' : null;
+
+  @override
+  Future<Uint8List?> loadOriginal(String documentId) async =>
+      originals[documentId];
 }
 
 class FakeExtractor implements PdfTextExtractor {

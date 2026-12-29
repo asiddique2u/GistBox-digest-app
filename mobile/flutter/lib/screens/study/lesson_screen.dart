@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/chat_controller.dart' show linkCitations;
 import 'package:gistbox_mobile/screens/pdf_chat_screen.dart';
+import 'package:gistbox_mobile/screens/source_page_screen.dart';
 import 'package:gistbox_mobile/screens/study/quiz_screen.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/study/study_models.dart';
@@ -117,6 +118,8 @@ class _LessonScreenState extends State<LessonScreen> {
                       chatRepository: widget.chatRepository,
                       documentIds: pack.documentIds,
                       title: topic.title,
+                      study: widget.study,
+                      packId: widget.packId,
                     ),
                   ),
                 ),
@@ -145,7 +148,7 @@ class _LessonScreenState extends State<LessonScreen> {
                     if (number != null &&
                         number >= 1 &&
                         number <= sources.length) {
-                      showPassageSheet(context, sources[number - 1], number);
+                      openPassage(context, widget.study, sources[number - 1]);
                     }
                   },
                 ),
@@ -195,13 +198,15 @@ class _LessonScreenState extends State<LessonScreen> {
                   for (var i = 0; i < sources.length; i++)
                     ActionChip(
                       visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.open_in_new, size: 16),
+                      tooltip: 'Open this page',
                       label: Text(
                         '[${i + 1}] ${sources[i].location} · '
                         '${sources[i].documentTitle}',
                         overflow: TextOverflow.ellipsis,
                       ),
                       onPressed: () =>
-                          showPassageSheet(context, sources[i], i + 1),
+                          openPassage(context, widget.study, sources[i]),
                     ),
                 ],
               ),
@@ -248,42 +253,17 @@ class _LessonScreenState extends State<LessonScreen> {
   );
 }
 
-/// Shows the passage a lesson citation or a quiz question came from.
-void showPassageSheet(
+/// Opens the original page a lesson citation or a quiz question came from,
+/// on top of the current screen.
+void openPassage(
   BuildContext context,
-  SavedPassage passage, [
-  int? number,
-]) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (sheetContext) {
-      final theme = Theme.of(sheetContext);
-      return SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  number == null
-                      ? passage.location
-                      : '[$number] ${passage.location}',
-                  style: theme.textTheme.titleMedium,
-                ),
-                Text(passage.documentTitle, style: theme.textTheme.bodySmall),
-                const SizedBox(height: 12),
-                SelectableText(passage.text, style: theme.textTheme.bodyMedium),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
-}
+  StudyController study,
+  SavedPassage passage,
+) => unawaited(
+  openSource(
+    context,
+    library: study.library,
+    documentId: passage.documentId,
+    page: passage.page,
+  ),
+);

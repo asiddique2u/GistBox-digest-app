@@ -255,9 +255,16 @@ class PdfLibraryController extends ChangeNotifier {
         );
       }
 
+      final id = _newId();
+      try {
+        // Kept so its pages can be shown; without room, Ask still works.
+        await _store.copyOriginal(id, path);
+      } on Exception {
+        // Answers still cite the page; it just can't be opened.
+      }
       return await _addDocument(
         LibraryDocument(
-          id: _newId(),
+          id: id,
           title: _cleanTitle(title) ?? _titleFor(fileName),
           pageCount: pages.length,
           chunkCount: chunks.length,
@@ -431,6 +438,33 @@ class PdfLibraryController extends ChangeNotifier {
     await _pendingAppend.then((_) {}, onError: (_) {});
     // The id stays marked so a batch still running never writes it again.
     await _deleteQuietly(id);
+  }
+
+  /// The path of a PDF's original file, or null when this device doesn't
+  /// have it (added before originals were kept, or not synced yet).
+  Future<String?> originalPath(String id) async {
+    try {
+      return await _store.originalPath(id);
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// A PDF's original file, for Google Drive sync to upload.
+  Future<Uint8List?> originalBytes(String id) async {
+    try {
+      return await _store.loadOriginal(id);
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// Keeps a PDF's original that Google Drive sync downloaded.
+  Future<void> saveSyncedOriginal(String id, Uint8List bytes) async {
+    if (documentById(id) == null || _deleted.contains(id)) {
+      return;
+    }
+    await _store.saveOriginal(id, bytes);
   }
 
   /// What Google Drive sync uploads for a document: its chunks, its

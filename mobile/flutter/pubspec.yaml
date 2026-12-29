@@ -23,6 +23,7 @@ dependencies:
   # 2.7+ compiles a C library in a build hook, which needs Visual Studio to
   # run `flutter test` on Windows. 2.6.x only downloads prebuilt PDFium.
   pdfrx: 2.6.6
+  url_launcher: ^6.3.3
   tesseract_ocr: 0.6.0
 
 dev_dependencies:

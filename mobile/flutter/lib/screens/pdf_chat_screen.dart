@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/chat_controller.dart';
+import 'package:gistbox_mobile/rag/contents_answer.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/rag/vector_search.dart';
+import 'package:gistbox_mobile/screens/source_page_screen.dart';
+import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/widgets/digest_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +20,8 @@ class PdfChatScreen extends StatefulWidget {
     this.documentId,
     this.documentIds,
     this.title,
+    this.study,
+    this.packId,
   });
 
   final PdfLibraryController library;
@@ -24,6 +29,13 @@ class PdfChatScreen extends StatefulWidget {
   final String? documentId;
   final Set<String>? documentIds;
   final String? title;
+
+  /// Answers "contents" with the documents' contents lists; without it,
+  /// such questions are searched like any other.
+  final StudyController? study;
+
+  /// In a study pack, "contents" lists the pack's topics.
+  final String? packId;
 
   Set<String> get searchedIds => documentId != null
       ? {documentId!}
@@ -46,10 +58,28 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
           widget.library.search(question, documentIds: widget.searchedIds),
       repository: widget.chatRepository,
       documentIds: widget.searchedIds,
+      directAnswer: _contents,
     )..addListener(_scrollToEnd);
     // Wake the backend and load the model while the question is typed.
     unawaited(_chat.wakeUp());
     widget.library.warmUp();
+  }
+
+  Future<String?> _contents(String question) async {
+    final study = widget.study;
+    if (study == null || !isContentsQuestion(question)) {
+      return null;
+    }
+    try {
+      return await contentsAnswer(
+        study: study,
+        library: widget.library,
+        documentIds: widget.searchedIds,
+        packId: widget.packId,
+      );
+    } on StudyException catch (error) {
+      throw DirectAnswerException(error.message);
+    }
   }
 
   @override
@@ -131,6 +161,7 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                       itemCount: exchanges.length,
                       itemBuilder: (context, index) => _ExchangeView(
+                        library: widget.library,
                         exchange: exchanges[index],
                         showDocumentNames: widget.searchedIds.length > 1,
                         onRetry: () => _chat.retry(exchanges[index]),
@@ -174,7 +205,8 @@ class _ChatIntro extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Answers come only from the document. Tap a number like [1] to '
-              'see the page it came from.',
+              'open the page it came from. Ask "contents" to see the topics '
+              'covered.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium,
             ),
@@ -187,26 +219,52 @@ class _ChatIntro extends StatelessWidget {
 
 class _ExchangeView extends StatelessWidget {
   const _ExchangeView({
+    required this.library,
     required this.exchange,
     required this.showDocumentNames,
     required this.onRetry,
   });
 
+  final PdfLibraryController library;
   final ChatExchange exchange;
   final bool showDocumentNames;
   final VoidCallback onRetry;
 
+  /// Opens the original page of source [number] on top of the chat.
   void _showSource(BuildContext context, int number) {
     if (number < 1 || number > exchange.sources.length) {
       return;
     }
     final hit = exchange.sources[number - 1];
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => _SourceSheet(number: number, hit: hit),
+    unawaited(
+      openSource(
+        context,
+        library: library,
+        documentId: hit.document.id,
+        page: hit.chunk.page,
+      ),
     );
+  }
+
+  void _openLink(BuildContext context, String href) {
+    final number = href.startsWith('cite:')
+        ? int.tryParse(href.substring(5))
+        : null;
+    if (number != null) {
+      _showSource(context, number);
+      return;
+    }
+    final source = parseSourceLink(href);
+    if (source != null) {
+      unawaited(
+        openSource(
+          context,
+          library: library,
+          documentId: source.documentId,
+          page: source.page,
+        ),
+      );
+    }
   }
 
   @override
@@ -243,14 +301,7 @@ class _ExchangeView extends StatelessWidget {
               if (exchange.answer.isNotEmpty)
                 DigestMarkdown(
                   linkCitations(exchange.answer, exchange.sources.length),
-                  onTapLink: (href) {
-                    final number = href.startsWith('cite:')
-                        ? int.tryParse(href.substring(5))
-                        : null;
-                    if (number != null) {
-                      _showSource(context, number);
-                    }
-                  },
+                  onTapLink: (href) => _openLink(context, href),
                 ),
               if (exchange.state == AnswerState.searching ||
                   (exchange.state == AnswerState.answering &&
@@ -292,6 +343,8 @@ class _ExchangeView extends StatelessWidget {
                     for (var i = 0; i < exchange.sources.length; i++)
                       ActionChip(
                         visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.open_in_new, size: 16),
+                        tooltip: 'Open this page',
                         label: Text(
                           sourceChipLabel(
                             i + 1,
@@ -324,40 +377,6 @@ String sourceChipLabel(
   return showDocument
       ? '[$number] $location · ${hit.document.title}'
       : '[$number] $location';
-}
-
-class _SourceSheet extends StatelessWidget {
-  const _SourceSheet({required this.number, required this.hit});
-
-  final int number;
-  final SearchHit hit;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.7,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '[$number] ${hit.document.location(hit.chunk.page)}',
-                style: theme.textTheme.titleMedium,
-              ),
-              Text(hit.document.title, style: theme.textTheme.bodySmall),
-              const SizedBox(height: 12),
-              SelectableText(hit.chunk.text, style: theme.textTheme.bodyMedium),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _QuestionField extends StatelessWidget {
