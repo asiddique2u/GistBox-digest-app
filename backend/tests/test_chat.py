@@ -52,7 +52,15 @@ class ChatRequestTests(unittest.TestCase):
 
     def test_rejects_too_many_passages(self) -> None:
         with self.assertRaises(ValidationError):
-            ChatRequest(question="q", passages=[passage(id=i) for i in range(1, 10)])
+            ChatRequest(question="q", passages=[passage(id=i) for i in range(1, 18)])
+
+    def test_accepts_twelve_widened_passages_and_a_full_history(self) -> None:
+        request = ChatRequest(
+            question="q",
+            passages=[passage(id=i, text="x" * 1_500) for i in range(1, 13)],
+            history=[ChatTurn(role="user", content="y" * 2_000) for _ in range(6)],
+        )
+        self.assertEqual(len(request.passages), 12)
 
     def test_rejects_repeated_passage_ids(self) -> None:
         with self.assertRaises(ValidationError):
@@ -62,7 +70,7 @@ class ChatRequestTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             ChatRequest(
                 question="q",
-                passages=[passage(id=i, text="x" * 2_000) for i in range(1, 9)],
+                passages=[passage(id=i, text="x" * 2_000) for i in range(1, 17)],
                 history=[ChatTurn(role="user", content="y" * 2_000) for _ in range(6)],
             )
 

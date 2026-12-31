@@ -11,6 +11,16 @@ import { DIMENSIONS, embedPassages, embedQuery, MODEL_ID } from "./embedder";
 import { newId } from "./ids";
 import { markChanged, markDeleted } from "./ledger";
 import { Observable } from "./observable";
+import {
+  headingForQuestion,
+  isBroadQuestion,
+  keywordIndexFor,
+  retrieve,
+  sectionPassages,
+  type Heading,
+  type KeywordIndex,
+  type RetrievalOptions,
+} from "./retrieval";
 import { browserOcr } from "./ocr";
 import {
   MIN_OCR_CONFIDENCE,
@@ -39,7 +49,27 @@ export type StoredDocument = {
   bookmarks: Bookmark[];
 };
 
-export type SearchHit = { document: LibraryDocument; chunk: TextChunk; score: number };
+/**
+ * A passage found for a question. chunk.p is the page cited; pages lists
+ * every page its text comes from when it joins several pieces.
+ */
+export type SearchHit = {
+  document: LibraryDocument;
+  chunk: TextChunk;
+  score: number;
+  pages?: number[];
+};
+
+export type SearchOptions = {
+  documentIds?: Set<string>;
+  topK?: number;
+  firstPage?: number;
+  lastPage?: number;
+  /** How to search; the nearest pieces by meaning when left out. */
+  retrieval?: RetrievalOptions;
+  /** A document's contents, added to its keyword search. */
+  headings?: (documentId: string) => Heading[];
+};
 
 export { PdfReadError };
 
@@ -77,6 +107,7 @@ class Library extends Observable {
   private documents: LibraryDocument[] = [];
   private stored = new Map<string, StoredDocument>();
   private vectors = new Map<string, Float32Array>();
+  private keywordIndexes = new Map<string, { key: string; index: KeywordIndex }>();
   private errors = new Map<string, string>();
   private deleted = new Set<string>();
   private loading: Promise<void> | null = null;
@@ -275,6 +306,7 @@ class Library extends Observable {
     this.documents = this.documents.filter((d) => d.id !== id);
     this.stored.delete(id);
     this.vectors.delete(id);
+    this.keywordIndexes.delete(id);
     this.errors.delete(id);
     this.notify();
     await deleteJson(docKey(id)).catch(() => undefined);
@@ -361,12 +393,10 @@ class Library extends Observable {
     await markChanged(docKey(document.id));
   }
 
-  async search(
-    question: string,
-    options: { documentIds?: Set<string>; topK?: number; firstPage?: number; lastPage?: number } = {},
-  ): Promise<SearchHit[]> {
+  async search(question: string, options: SearchOptions = {}): Promise<SearchHit[]> {
     await this.load();
-    const topK = options.topK ?? 6;
+    const retrieval = options.retrieval ?? { mode: "vector", topK: options.topK ?? 6 };
+    const needsKeywords = retrieval.mode !== "vector";
     const query = await embedQuery(question);
     const hits: SearchHit[] = [];
     for (const document of this.documents) {
@@ -376,33 +406,99 @@ class Library extends Observable {
       const chunks = this.stored.get(document.id)?.chunks ?? [];
       const vectors = this.vectors.get(document.id) ?? new Float32Array(0);
       const count = Math.min(chunks.length, Math.floor(vectors.length / DIMENSIONS));
-      for (let row = 0; row < count; row++) {
-        const chunk = chunks[row];
-        if (
-          (options.firstPage !== undefined && chunk.p < options.firstPage) ||
-          (options.lastPage !== undefined && chunk.p > options.lastPage)
-        ) {
-          continue;
-        }
-        let score = 0;
-        const offset = row * DIMENSIONS;
-        for (let d = 0; d < DIMENSIONS; d++) {
-          score += query[d] * vectors[offset + d];
-        }
-        if (hits.length === topK && score <= hits[hits.length - 1].score) {
-          continue;
-        }
-        let index = hits.length;
-        while (index > 0 && hits[index - 1].score < score) {
-          index--;
-        }
-        hits.splice(index, 0, { document, chunk, score });
-        if (hits.length > topK) {
-          hits.pop();
-        }
+      if (!count) {
+        continue;
+      }
+      const indexed = chunks.slice(0, count);
+      const ranged = options.firstPage !== undefined || options.lastPage !== undefined;
+      const passages = retrieve(
+        {
+          chunks: indexed,
+          vectors,
+          query,
+          question,
+          ...(needsKeywords
+            ? { keywords: this.keywordIndex(document.id, indexed, options.headings?.(document.id) ?? []) }
+            : {}),
+          ...(ranged
+            ? {
+                allow: (row: number) =>
+                  (options.firstPage === undefined || indexed[row].p >= options.firstPage) &&
+                  (options.lastPage === undefined || indexed[row].p <= options.lastPage),
+              }
+            : {}),
+        },
+        retrieval,
+      );
+      for (const passage of passages) {
+        hits.push({
+          document,
+          chunk: { p: passage.page, t: passage.text },
+          score: passage.score,
+          pages: passage.pages,
+        });
       }
     }
-    return hits;
+    hits.sort((a, b) => b.score - a.score);
+    // Several documents: keep the best within the same limits as one.
+    const maxChars = retrieval.expand ? (retrieval.maxChars ?? 12000) : Infinity;
+    const kept: SearchHit[] = [];
+    let total = 0;
+    for (const hit of hits) {
+      if (kept.length === retrieval.topK || (kept.length && total + hit.chunk.t.length > maxChars)) {
+        break;
+      }
+      kept.push(hit);
+      total += hit.chunk.t.length;
+    }
+    return kept;
+  }
+
+  /**
+   * For a question about a whole chapter or section that the contents name,
+   * the start of that section and of each of its sub-sections. Null when the
+   * question is not one, so it is searched as usual.
+   */
+  async sectionSearch(
+    question: string,
+    options: { documentIds?: Set<string>; headings: (documentId: string) => Heading[] },
+  ): Promise<SearchHit[] | null> {
+    if (!isBroadQuestion(question)) {
+      return null;
+    }
+    await this.load();
+    for (const document of this.documents) {
+      if (options.documentIds && !options.documentIds.has(document.id)) {
+        continue;
+      }
+      const headings = options.headings(document.id);
+      const heading = headingForQuestion(question, headings);
+      const chunks = this.stored.get(document.id)?.chunks ?? [];
+      if (!heading || !chunks.length) {
+        continue;
+      }
+      const passages = sectionPassages(chunks, headings, heading);
+      if (passages.length) {
+        return passages.map((passage) => ({
+          document,
+          chunk: { p: passage.page, t: passage.text },
+          score: passage.score,
+          pages: passage.pages,
+        }));
+      }
+    }
+    return null;
+  }
+
+  private keywordIndex(id: string, chunks: TextChunk[], headings: Heading[]): KeywordIndex {
+    const key = `${chunks.length}:${headings.length}:${headings[0]?.t ?? ""}:${headings.at(-1)?.t ?? ""}`;
+    const cached = this.keywordIndexes.get(id);
+    if (cached?.key === key) {
+      return cached.index;
+    }
+    const index = keywordIndexFor(chunks, headings);
+    this.keywordIndexes.set(id, { key, index });
+    return index;
   }
 
   /** About the first maxChars characters of a document, for outlines. */

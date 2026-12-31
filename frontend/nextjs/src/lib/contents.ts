@@ -4,6 +4,7 @@
  * one Study shows: its bookmarks, or topics made by AI from samples.
  */
 import { library } from "./library";
+import type { Heading } from "./retrieval";
 import { sourceHref } from "./sources";
 import { study } from "./study";
 import { libraryDocumentId, pagesLabel, type StudyPack, type StudyTopic } from "./study-models";
@@ -95,4 +96,20 @@ export async function contentsAnswer(options: {
     parts.push(`_Showing the first ${MAX_DOCUMENTS} documents. Choose one PDF to see its contents._`);
   }
   return parts.join("\n\n");
+}
+
+/**
+ * A document's contents as headings for search: its bookmarks, or the
+ * topics of the contents list Study made for it, when it has one.
+ */
+export function documentHeadings(documentId: string): Heading[] {
+  const bookmarks = library.bookmarks(documentId);
+  if (bookmarks.length >= 3) {
+    return bookmarks;
+  }
+  const pack = study.packForDocument(documentId);
+  return (pack?.outline ?? [])
+    .filter((topic): topic is StudyTopic & { page: number } => topic.page !== undefined)
+    .map((topic) => ({ t: topic.title, p: topic.page, l: 0 }))
+    .sort((a, b) => a.p - b.p);
 }
