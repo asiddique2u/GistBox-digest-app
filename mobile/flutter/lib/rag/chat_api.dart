@@ -7,6 +7,9 @@ import 'package:gistbox_mobile/data/backend_hosts.dart';
 import 'package:http/http.dart' as http;
 
 /// A passage sent with a question; [id] is the number the answer cites.
+/// The most passages a backend from before this limit was raised accepts.
+const legacyMaxPassages = 8;
+
 class ChatPassage {
   const ChatPassage({
     required this.id,
@@ -125,6 +128,18 @@ class GistBoxChatApi implements ChatRepository {
       throw const ChatApiException(_unreachable);
     }
 
+    // A backend from before 16 passages were allowed refuses more than 8.
+    if (response.statusCode == HttpStatus.unprocessableEntity &&
+        passages.length > legacyMaxPassages) {
+      await response.stream.drain<void>();
+      yield* ask(
+        question: question,
+        passages: passages.sublist(0, legacyMaxPassages),
+        history: history,
+        mode: mode,
+      );
+      return;
+    }
     if (response.statusCode != HttpStatus.ok) {
       throw ChatApiException(await _errorMessage(response));
     }

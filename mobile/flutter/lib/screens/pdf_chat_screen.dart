@@ -4,6 +4,7 @@ import 'package:gistbox_mobile/rag/chat_api.dart';
 import 'package:gistbox_mobile/rag/chat_controller.dart';
 import 'package:gistbox_mobile/rag/contents_answer.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
+import 'package:gistbox_mobile/rag/retrieval.dart';
 import 'package:gistbox_mobile/rag/vector_search.dart';
 import 'package:gistbox_mobile/screens/source_page_screen.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
@@ -54,8 +55,7 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
   void initState() {
     super.initState();
     _chat = ChatController(
-      search: (question, _) =>
-          widget.library.search(question, documentIds: widget.searchedIds),
+      search: _search,
       repository: widget.chatRepository,
       documentIds: widget.searchedIds,
       directAnswer: _contents,
@@ -65,10 +65,38 @@ class _PdfChatScreenState extends State<PdfChatScreen> {
     widget.library.warmUp();
   }
 
+  Future<List<Heading>> _headings(String documentId) =>
+      documentHeadings(widget.library, widget.study, documentId);
+
+  /// "Summarise chapter 3" gets the chapter itself; other questions search.
+  Future<List<SearchHit>> _search(String question, Set<String>? _) async {
+    final ids = widget.searchedIds;
+    final section = await widget.library.sectionSearch(
+      question,
+      documentIds: ids,
+      headings: _headings,
+    );
+    return section ??
+        await widget.library.search(
+          question,
+          documentIds: ids,
+          retrieval: defaultRetrieval,
+          headings: _headings,
+        );
+  }
+
   Future<String?> _contents(String question) async {
     final study = widget.study;
     if (study == null || !isContentsQuestion(question)) {
       return null;
+    }
+    // "What does the chapter on tuples cover?" is about that chapter.
+    if (isBroadQuestion(question)) {
+      for (final id in widget.searchedIds) {
+        if (headingForQuestion(question, await _headings(id)) != null) {
+          return null;
+        }
+      }
     }
     try {
       return await contentsAnswer(

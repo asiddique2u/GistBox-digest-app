@@ -66,6 +66,52 @@ void main() {
     },
   );
 
+  test('resends with 8 passages when an older backend refuses more', () async {
+    final sent = <int>[];
+    final chat = api((request, bodyStream) async {
+      final body =
+          jsonDecode(await bodyStream.bytesToString()) as Map<String, Object?>;
+      final count = (body['passages']! as List).length;
+      sent.add(count);
+      if (count > legacyMaxPassages) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"detail":"too many"}')),
+          422,
+        );
+      }
+      return ndjson([
+        {'type': 'delta', 'text': 'Answer [1]'},
+        {'type': 'done'},
+      ]);
+    });
+    final passages = [
+      for (var i = 1; i <= 12; i++)
+        ChatPassage(id: i, document: 'Book', page: i, text: 'text $i'),
+    ];
+
+    final pieces = await chat.ask(question: 'q', passages: passages).toList();
+
+    expect(pieces, ['Answer [1]']);
+    expect(sent, [12, 8]);
+  });
+
+  test('does not resend when 8 or fewer passages are refused', () async {
+    var calls = 0;
+    final chat = api((_, _) async {
+      calls++;
+      return http.StreamedResponse(
+        Stream.value(utf8.encode('{"detail":"Bad question."}')),
+        422,
+      );
+    });
+
+    await expectLater(
+      chat.ask(question: 'q', passages: const [_passage]).toList(),
+      throwsA(isA<ChatApiException>()),
+    );
+    expect(calls, 1);
+  });
+
   test('reads events split across network packets', () async {
     final chat = api(
       (_, _) async => http.StreamedResponse(

@@ -6,6 +6,7 @@ import 'package:gistbox_mobile/rag/chunker.dart';
 import 'package:gistbox_mobile/rag/embedding_model_files.dart';
 import 'package:gistbox_mobile/rag/pdf_library_store.dart';
 import 'package:gistbox_mobile/rag/pdf_text_extractor.dart';
+import 'package:gistbox_mobile/rag/retrieval.dart';
 import 'package:gistbox_mobile/rag/text_embedder.dart';
 import 'package:gistbox_mobile/rag/vector_search.dart';
 
@@ -554,34 +555,139 @@ class PdfLibraryController extends ChangeNotifier {
     _startIndexing();
   }
 
-  /// The chunks most similar to [question] in the given documents, or in the
-  /// whole library when [documentIds] is null.
-  /// With [firstPage] and [lastPage], only chunks on those pages are found.
+  /// The passages for [question] in the given documents, or in the whole
+  /// library when [documentIds] is null: the [topK] nearest chunks by
+  /// meaning, or as [retrieval] says. [headings] gives a document's contents
+  /// for its keyword search. With [firstPage] and [lastPage], only chunks on
+  /// those pages are found.
   Future<List<SearchHit>> search(
     String question, {
     Set<String>? documentIds,
     int topK = 6,
     int? firstPage,
     int? lastPage,
+    RetrievalOptions? retrieval,
+    Future<List<Heading>> Function(String documentId)? headings,
   }) async {
+    final options = retrieval ?? RetrievalOptions(topK: topK);
     final embedder = await _openSharedEmbedder();
     final query = await embedder.embedQuery(question);
-    final documents = <SearchableDocument>[];
+    final hits = <SearchHit>[];
     for (final document in _documents) {
-      if (documentIds == null || documentIds.contains(document.id)) {
-        documents.add(await _searchableDocument(document));
+      if (documentIds != null && !documentIds.contains(document.id)) {
+        continue;
+      }
+      final searchable = await _searchableDocument(document);
+      final count = min(searchable.chunks.length, searchable.searchableCount);
+      if (count == 0) {
+        continue;
+      }
+      final chunks = searchable.chunks.sublist(0, count);
+      final ranged = firstPage != null || lastPage != null;
+      final corpus = RetrievalCorpus(
+        chunks: chunks,
+        vectors: searchable.vectors,
+        dimensions: dimensions,
+        keywords: options.mode == RetrievalMode.vector
+            ? null
+            : await _keywordIndex(
+                searchable,
+                chunks,
+                await headings?.call(document.id) ?? const [],
+              ),
+        allow: ranged
+            ? (row) =>
+                  chunks[row].page >= (firstPage ?? 1) &&
+                  chunks[row].page <= (lastPage ?? chunks[row].page)
+            : null,
+      );
+      for (final passage in retrieve(corpus, query, question, options)) {
+        hits.add(
+          SearchHit(
+            document: document,
+            chunk: TextChunk(page: passage.page, text: passage.text),
+            score: passage.score,
+            pages: passage.pages,
+          ),
+        );
       }
     }
-    return searchDocuments(
-      query,
-      documents,
-      topK: topK,
-      include: firstPage == null && lastPage == null
-          ? null
-          : (chunk) =>
-                chunk.page >= (firstPage ?? 1) &&
-                chunk.page <= (lastPage ?? chunk.page),
-    );
+    // Stable, so equal scores keep the library's order as on the website.
+    final sorted = [for (var i = 0; i < hits.length; i++) (i, hits[i])]
+      ..sort((a, b) {
+        final byScore = b.$2.score.compareTo(a.$2.score);
+        return byScore != 0 ? byScore : a.$1.compareTo(b.$1);
+      });
+    // Several documents: keep the best within the same limits as one.
+    final maxChars = options.expand ? options.maxChars : 1 << 62;
+    final kept = <SearchHit>[];
+    var total = 0;
+    for (final (_, hit) in sorted) {
+      if (kept.length == options.topK ||
+          (kept.isNotEmpty && total + hit.chunk.text.length > maxChars)) {
+        break;
+      }
+      kept.add(hit);
+      total += hit.chunk.text.length;
+    }
+    return kept;
+  }
+
+  /// For a question about a whole chapter or section that the contents name,
+  /// the start of that section and of each of its sub-sections. Null when the
+  /// question is not one, so it is searched as usual.
+  Future<List<SearchHit>?> sectionSearch(
+    String question, {
+    Set<String>? documentIds,
+    required Future<List<Heading>> Function(String documentId) headings,
+  }) async {
+    if (!isBroadQuestion(question)) {
+      return null;
+    }
+    for (final document in _documents) {
+      if (documentIds != null && !documentIds.contains(document.id)) {
+        continue;
+      }
+      final contents = await headings(document.id);
+      final heading = headingForQuestion(question, contents);
+      if (heading == null) {
+        continue;
+      }
+      final chunks = (await _searchableDocument(document)).chunks;
+      final passages = sectionPassages(chunks, contents, heading);
+      if (passages.isNotEmpty) {
+        return [
+          for (final passage in passages)
+            SearchHit(
+              document: document,
+              chunk: TextChunk(page: passage.page, text: passage.text),
+              score: passage.score,
+              pages: passage.pages,
+            ),
+        ];
+      }
+    }
+    return null;
+  }
+
+  Future<KeywordIndex> _keywordIndex(
+    SearchableDocument searchable,
+    List<TextChunk> chunks,
+    List<Heading> headings,
+  ) async {
+    final key =
+        '${chunks.length}:${headings.length}:'
+        '${headings.isEmpty ? '' : headings.first.title}:'
+        '${headings.isEmpty ? '' : headings.last.title}';
+    final cached = searchable.keywordIndex;
+    if (cached != null && searchable.keywordIndexKey == key) {
+      return cached;
+    }
+    final index = keywordIndexFor(chunks, headings);
+    searchable
+      ..keywordIndex = index
+      ..keywordIndexKey = key;
+    return index;
   }
 
   void _startIndexing() {

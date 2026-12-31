@@ -1,3 +1,4 @@
+import 'package:gistbox_mobile/rag/retrieval.dart';
 import 'package:gistbox_mobile/rag/pdf_library_controller.dart';
 import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/study/study_models.dart';
@@ -107,4 +108,32 @@ Future<String> contentsAnswer({
     );
   }
   return parts.join('\n\n');
+}
+
+/// A document's contents as headings for search: its bookmarks, or the
+/// topics of the contents list Study made for it, when it has one.
+Future<List<Heading>> documentHeadings(
+  PdfLibraryController library,
+  StudyController? study,
+  String documentId,
+) async {
+  final bookmarks = await library.bookmarks(documentId);
+  if (bookmarks.length >= 3) {
+    return [for (final b in bookmarks) Heading(b.title, b.page, b.level)];
+  }
+  final topics = study?.packForDocument(documentId)?.outline ?? const [];
+  final headings = [
+    for (final topic in topics)
+      if (topic.page != null) Heading(topic.title, topic.page!, 0),
+  ];
+  return _sortedByPage(headings);
+}
+
+List<Heading> _sortedByPage(List<Heading> headings) {
+  final indexed = [for (var i = 0; i < headings.length; i++) (i, headings[i])]
+    ..sort((a, b) {
+      final byPage = a.$2.page.compareTo(b.$2.page);
+      return byPage != 0 ? byPage : a.$1.compareTo(b.$1);
+    });
+  return [for (final pair in indexed) pair.$2];
 }

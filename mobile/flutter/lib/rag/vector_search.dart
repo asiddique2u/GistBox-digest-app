@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:gistbox_mobile/rag/chunker.dart';
 import 'package:gistbox_mobile/rag/pdf_library_store.dart';
+import 'package:gistbox_mobile/rag/retrieval.dart';
 
 /// A document's chunks and the vectors made so far, held in memory for search.
 /// While a document is still being indexed, only its first
@@ -21,6 +22,10 @@ class SearchableDocument {
 
   int get searchableCount => vectors.length ~/ dimensions;
 
+  /// The keyword index for the indexed chunks, and what it was built from.
+  KeywordIndex? keywordIndex;
+  String keywordIndexKey = '';
+
   void addVectors(List<Float32List> added) {
     final grown = Float32List(vectors.length + added.length * dimensions)
       ..setAll(0, vectors);
@@ -38,12 +43,18 @@ class SearchHit {
     required this.document,
     required this.chunk,
     required this.score,
+    this.pages,
   });
 
   final LibraryDocument document;
+
+  /// The passage: its page is the one cited.
   final TextChunk chunk;
 
-  /// Cosine similarity: the vectors are unit length.
+  /// Every page the passage's text comes from, when it joins several pieces.
+  final List<int>? pages;
+
+  /// Cosine similarity for the nearest pieces; a fused rank score otherwise.
   final double score;
 }
 
