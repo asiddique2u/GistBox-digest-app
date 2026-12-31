@@ -1,0 +1,18 @@
+{
+  "book": "Think Python, 2nd edition (Allen B. Downey), thinkpython2.pdf, 244 pages",
+  "note": "Held-out questions, written after the search was tuned on thinkpython2-questions.json and scored once. Do not tune against these.",
+  "questions": [
+    { "q": "How do I check whether a value is an int before using it in a function?", "gold": [80], "kind": "fact" },
+    { "q": "What should I write in the comment string at the top of a function?", "gold": [57], "kind": "fact" },
+    { "q": "How do I get part of a string, like characters 2 to 5?", "gold": [95], "kind": "fact" },
+    { "q": "How can I count how many times each letter appears in a word?", "gold": [126, 127], "kind": "multi" },
+    { "q": "How do I make Python print my object nicely instead of an address?", "gold": [187], "kind": "fact" },
+    { "q": "How can the same method accept either a number or another object and do the right thing?", "gold": [188, 189], "kind": "multi" },
+    { "q": "How do I loop over two lists at the same time?", "gold": [140, 141], "kind": "multi" },
+    { "q": "How can I read input typed by the user?", "gold": [67, 68], "kind": "multi" },
+    { "q": "How do I store data in a file that works like a dictionary?", "gold": [163, 164], "kind": "multi" },
+    { "q": "How do I write an if/else in a single line?", "gold": [205], "kind": "fact" },
+    { "q": "Summarise the chapter on classes and functions.", "gold": [177, 178, 179, 180], "kind": "broad" },
+    { "q": "What is the strings chapter about?", "gold": [93, 94, 95, 96, 97, 98, 99], "kind": "broad" }
+  ]
+}

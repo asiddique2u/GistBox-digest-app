@@ -184,6 +184,9 @@ export async function quiz(
   );
 }
 
+/** The most passages a backend from before this limit was raised accepts. */
+export const LEGACY_MAX_PASSAGES = 8;
+
 /** The answer as it is written, piece by piece. */
 export async function* ask(
   question: string,
@@ -191,18 +194,24 @@ export async function* ask(
   history: ChatTurn[] = [],
   mode: "answer" | "lesson" = "answer",
 ): AsyncGenerator<string> {
-  let response: Response;
-  try {
-    response = await fetch("/api/gistbox/chat", {
+  const send = (sent: Passage[]) =>
+    fetch("/api/gistbox/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         question,
         ...(mode === "answer" ? {} : { mode }),
-        passages,
+        passages: sent,
         history,
       }),
     });
+  let response: Response;
+  try {
+    response = await send(passages);
+    // A backend from before 16 passages were allowed refuses more than 8.
+    if (response.status === 422 && passages.length > LEGACY_MAX_PASSAGES) {
+      response = await send(passages.slice(0, LEGACY_MAX_PASSAGES));
+    }
   } catch {
     throw new ApiError(UNREACHABLE);
   }

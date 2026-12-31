@@ -3,9 +3,10 @@
 import { LoaderCircle, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, ask, wakeUp, type ChatTurn } from "@/lib/api";
-import { contentsAnswer, isContentsQuestion } from "@/lib/contents";
+import { contentsAnswer, documentHeadings, isContentsQuestion } from "@/lib/contents";
 import { warmUp } from "@/lib/embedder";
 import { library, location, type SearchHit } from "@/lib/library";
+import { DEFAULT_RETRIEVAL } from "@/lib/retrieval";
 import { sourceHref } from "@/lib/sources";
 import { StudyError } from "@/lib/study";
 import { Markdown } from "./Markdown";
@@ -69,7 +70,14 @@ export function ChatPanel({
     const exchange: Exchange = { question, answer: "", sources: [], state: "searching" };
     const update = () => setExchanges([...earlier, { ...exchange }]);
     update();
-    if (isContentsQuestion(question)) {
+    let hits: SearchHit[] | null = null;
+    try {
+      // "Summarise chapter 3": the chapter itself, found in the contents.
+      hits = await library.sectionSearch(question, { documentIds, headings: documentHeadings });
+    } catch {
+      hits = null;
+    }
+    if (!hits && isContentsQuestion(question)) {
       exchange.state = "answering";
       update();
       try {
@@ -86,7 +94,11 @@ export function ChatPanel({
       return;
     }
     try {
-      const hits = await library.search(question, { documentIds });
+      hits ??= await library.search(question, {
+        documentIds,
+        retrieval: DEFAULT_RETRIEVAL,
+        headings: documentHeadings,
+      });
       if (!hits.length) {
         exchange.state = "failed";
         exchange.error = "Nothing has been indexed yet. Wait for indexing to finish.";

@@ -3,11 +3,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 MAX_QUESTION_CHARS = 1_000
-MAX_PASSAGES = 8
+# 16 since Ask sends up to 12 widened passages; older apps send 6–8.
+MAX_PASSAGES = 16
 MAX_PASSAGE_CHARS = 2_000
 MAX_HISTORY_TURNS = 6
 MAX_HISTORY_TURN_CHARS = 2_000
-MAX_TOTAL_CHARS = 24_000
+MAX_TOTAL_CHARS = 32_000
 
 
 class ChatPassage(BaseModel):
