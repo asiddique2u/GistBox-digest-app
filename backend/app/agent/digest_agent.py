@@ -7,6 +7,7 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from ..services.served_by import record_provider
 from .digest_models import (
     MAX_DIGEST_CONTENT_CHARS,
     DigestDetailLevel,
@@ -83,6 +84,7 @@ class DigestAgent:
                     title, content, article_type, detail_level
                 )
                 logger.info("Generated digest with %s provider", provider.name)
+                record_provider(provider.name)
                 return digest
             except Exception as exc:
                 logger.warning(
@@ -100,6 +102,7 @@ class DigestAgent:
                 logger.warning(
                     "No AI providers are configured; using extractive digest"
                 )
+            record_provider("extractive")
             return _extractive_digest(title, content)
 
         if self.providers:

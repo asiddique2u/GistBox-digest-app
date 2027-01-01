@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { fetchBackend, NoBackendError } from "@/lib/backend";
+import { PROVIDER_HEADER, QUALITY_HEADER } from "@/lib/servedHeaders";
 
 type DetailLevel = "short" | "medium" | "detailed";
 
@@ -90,8 +91,16 @@ export async function POST(request: Request) {
       );
     }
 
+    const served: Record<string, string> = {};
+    for (const name of [PROVIDER_HEADER, QUALITY_HEADER]) {
+      const value = upstreamResponse.headers.get(name);
+      if (value) {
+        served[name] = value;
+      }
+    }
     return NextResponse.json(upstreamPayload, {
       status: upstreamResponse.status,
+      headers: served,
     });
   } catch (error) {
     if (error instanceof NoBackendError) {

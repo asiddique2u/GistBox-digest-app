@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
+from ..services.served_by import record_provider
 from ..schemas.study import (
     MAX_OUTLINE_TOPICS,
     MAX_RESEARCH_SOURCES,
@@ -345,7 +346,9 @@ class ResearchAgent:
             raise ResearchFailedError("The research returned an unreadable result") from exc
         if not isinstance(raw, dict):
             raise ResearchFailedError("The research returned an unreadable result")
-        return build_research_response(topic, level, raw, searched_urls(response))
+        result = build_research_response(topic, level, raw, searched_urls(response))
+        record_provider("openai")
+        return result
 
 
 # The fallback when the paid web search cannot be used: an OpenRouter model
@@ -482,6 +485,7 @@ class FallbackResearchAgent:
                 "No working sources were found. Try again later, or build a "
                 "pack from your own files."
             )
+        record_provider("openrouter")
         return result.model_copy(
             update={"sources": sources, "notice": FALLBACK_NOTICES[reason]}
         )

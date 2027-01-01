@@ -2134,3 +2134,93 @@ a.passage-head:hover .passage-title {
 a.cite-button {
   text-decoration: none;
 }
+
+/* Answer quality: which AI service answered last. */
+.quality-badge {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-dark);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.quality-provider {
+  font-weight: 500;
+}
+
+.quality-high {
+  border-color: #b9d8c4;
+  background: var(--green-pale);
+  color: var(--green-dark);
+}
+
+.quality-medium {
+  border-color: #ecd9a4;
+  background: #fbf4df;
+  color: #7a5a12;
+}
+
+.quality-low {
+  border-color: #eec3bf;
+  background: #fbecea;
+  color: var(--warning);
+}
+
+.service-notice {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 14px 14px 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.service-notice p {
+  margin: 0;
+  flex: 1;
+}
+
+.service-notice-warning {
+  border-color: #eec3bf;
+}
+
+.service-notice-warning > svg {
+  color: var(--warning);
+}
+
+.service-notice-info > svg {
+  color: var(--green);
+}
+
+.service-notice > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.service-notice button {
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .quality-provider {
+    display: none;
+  }
+}

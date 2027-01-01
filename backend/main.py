@@ -51,6 +51,11 @@ from app.services.pdf_digest import (
     process_pdf_digest,
 )
 from app.services.rate_limit import Limiter, make_limiter
+from app.services.served_by import (
+    PROVIDER_HEADER,
+    QUALITY_HEADER,
+    ServedByMiddleware,
+)
 from app.services.request_context import DigestRequestContext
 from app.services.url_digest import (
     ContentTooLarge,
@@ -96,7 +101,10 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_methods=["POST"],
     allow_headers=["Content-Type"],
+    expose_headers=[PROVIDER_HEADER, QUALITY_HEADER, RETRY_ELSEWHERE_HEADER],
 )
+# Says which AI service answered (see app/services/served_by.py).
+app.add_middleware(ServedByMiddleware)
 
 
 @app.get("/health")

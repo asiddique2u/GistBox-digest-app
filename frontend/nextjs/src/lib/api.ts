@@ -1,3 +1,5 @@
+import { servedBy } from "./servedBy";
+
 /**
  * Calls to the GistBox server, through the website's own /api/gistbox
  * routes so the browser never talks to the server directly.
@@ -77,6 +79,7 @@ async function post<T>(path: string, body: unknown, timeoutMs = 120_000): Promis
   if (!response.ok) {
     throw new ApiError(await errorMessage(response));
   }
+  servedBy.note(response);
   try {
     return (await response.json()) as T;
   } catch {
@@ -218,6 +221,7 @@ export async function* ask(
   if (!response.ok || !response.body) {
     throw new ApiError(await errorMessage(response));
   }
+  servedBy.note(response);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let finished = false;
