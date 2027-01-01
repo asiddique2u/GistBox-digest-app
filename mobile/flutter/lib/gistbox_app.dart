@@ -8,6 +8,8 @@ import 'package:gistbox_mobile/study/study_controller.dart';
 import 'package:gistbox_mobile/screens/home_shell.dart';
 import 'package:gistbox_mobile/data/pdf_digest_reader.dart';
 import 'package:gistbox_mobile/sync/drive_sync.dart';
+import 'package:gistbox_mobile/data/served_by.dart';
+import 'package:gistbox_mobile/widgets/service_quality_bar.dart';
 
 class GistBoxApp extends StatelessWidget {
   const GistBoxApp({
@@ -20,7 +22,10 @@ class GistBoxApp extends StatelessWidget {
     required this.study,
     this.sync,
     this.pdfReader,
+    this.servedBy,
   });
+
+  static final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
   final DigestRepository digestRepository;
   final DigestHistoryStore historyStore;
@@ -31,9 +36,18 @@ class GistBoxApp extends StatelessWidget {
   final DriveSync? sync;
   final PdfDigestReader? pdfReader;
 
+  /// Which AI service answered last; the app-wide tracker when null.
+  final ServedByTracker? servedBy;
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'GistBox',
+    scaffoldMessengerKey: messengerKey,
+    builder: (context, child) => ServiceQualityFrame(
+      tracker: servedBy ?? servedByTracker,
+      messengerKey: messengerKey,
+      child: child ?? const SizedBox.shrink(),
+    ),
     theme: ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(

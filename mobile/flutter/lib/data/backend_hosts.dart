@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:gistbox_mobile/data/served_by.dart';
 import 'package:http/http.dart' as http;
 
 /// The GistBox servers, in the order to try them. GistBox runs the same
@@ -90,6 +91,10 @@ class BackendHosts {
         continue;
       }
       if (isLast || !isHostFailure(response)) {
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          // Which AI service answered, for the quality label.
+          servedByTracker.note(response.headers);
+        }
         return response;
       }
       // Kept readable, in case no later host can be reached at all.
