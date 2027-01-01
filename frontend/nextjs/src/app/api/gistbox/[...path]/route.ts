@@ -1,4 +1,5 @@
 import { fetchBackend, NoBackendError } from "@/lib/backend";
+import { PROVIDER_HEADER, QUALITY_HEADER } from "@/lib/servedHeaders";
 
 // Research, lessons and quizzes can take a few minutes.
 export const maxDuration = 300;
@@ -44,15 +45,20 @@ async function forward(
       upstream.status,
     );
   }
-  // Streamed as it arrives, so chat answers appear word by word.
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: {
-      "Content-Type": type || "application/json",
-      "Cache-Control": "no-store",
-      "X-Accel-Buffering": "no",
-    },
+  const headers = new Headers({
+    "Content-Type": type || "application/json",
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
   });
+  // Which AI service answered, for the quality label.
+  for (const name of [PROVIDER_HEADER, QUALITY_HEADER]) {
+    const value = upstream.headers.get(name);
+    if (value) {
+      headers.set(name, value);
+    }
+  }
+  // Streamed as it arrives, so chat answers appear word by word.
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 export async function POST(request: Request, ctx: RouteContext<"/api/gistbox/[...path]">) {

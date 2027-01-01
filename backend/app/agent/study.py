@@ -24,6 +24,7 @@ from ..schemas.study import (
     QuizQuestion,
     StudyLevel,
 )
+from ..services.served_by import record_provider
 from .digest_providers import AnswerStreamer, build_digest_providers
 from .qa import _attribute, _escape
 from .research import LEVEL_GUIDANCE, documents_block
@@ -181,6 +182,8 @@ class StudyAgent:
                     type(exc).__name__,
                 )
                 continue
+            # A later provider overwrites this if the reply is not usable.
+            record_provider(provider.name)
             yield provider.name, text
 
     def outline(

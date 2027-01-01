@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { AppHeader } from "@/components/AppHeader";
 import { browserOcr } from "@/lib/ocr";
+import { servedBy } from "@/lib/servedBy";
 import {
   MIN_OCR_CONFIDENCE,
   PdfReadError,
@@ -276,6 +277,7 @@ export default function Home() {
       if (!isDigestResponse(payload)) {
         throw new Error("The digest service returned an unexpected response.");
       }
+      servedBy.note(response);
 
       setDigest(
         pdfNote ? { ...payload, summary: `_${pdfNote}_\n\n${payload.summary}` } : payload,

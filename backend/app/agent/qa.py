@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from ..schemas.chat import ChatPassage, ChatTurn
+from ..services.served_by import record_provider
 from .digest_providers import AnswerStreamer, build_digest_providers
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ class ChatAgent:
                 )
                 continue
             logger.info("Streaming chat answer with %s provider", provider.name)
+            record_provider(provider.name)
             return _prepend(first, pieces)
         raise ChatUnavailableError("The answer service is unavailable right now.")
 
