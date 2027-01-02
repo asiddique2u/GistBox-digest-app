@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
+from ..services.error_details import describe_error
 from ..services.served_by import record_provider
 from ..schemas.study import (
     MAX_OUTLINE_TOPICS,
@@ -319,7 +320,7 @@ class ResearchAgent:
                 },
             )
         except Exception as exc:
-            logger.warning("Research request failed (%s)", type(exc).__name__)
+            logger.warning("Research request failed (%s)", describe_error(exc))
             raise ResearchFailedError("The web search failed. Try again.") from exc
 
         usage = getattr(response, "usage", None)
@@ -465,7 +466,7 @@ class FallbackResearchAgent:
                 temperature=0.2,
             )
         except Exception as exc:
-            logger.warning("Fallback research failed (%s)", type(exc).__name__)
+            logger.warning("Fallback research failed (%s)", describe_error(exc))
             raise ResearchFailedError("The search for sources failed. Try again.") from exc
 
         usage = getattr(completion, "usage", None)

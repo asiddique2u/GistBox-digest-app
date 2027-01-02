@@ -24,6 +24,7 @@ from ..schemas.study import (
     QuizQuestion,
     StudyLevel,
 )
+from ..services.error_details import describe_error
 from ..services.served_by import record_provider
 from .digest_providers import AnswerStreamer, build_digest_providers
 from .qa import _attribute, _escape
@@ -179,7 +180,7 @@ class StudyAgent:
                 logger.warning(
                     "Study provider %s failed (%s); trying next provider",
                     provider.name,
-                    type(exc).__name__,
+                    describe_error(exc),
                 )
                 continue
             # A later provider overwrites this if the reply is not usable.
