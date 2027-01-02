@@ -7,6 +7,7 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from ..services.error_details import describe_error
 from ..services.served_by import record_provider
 from .digest_models import (
     MAX_DIGEST_CONTENT_CHARS,
@@ -90,7 +91,7 @@ class DigestAgent:
                 logger.warning(
                     "Digest provider %s failed (%s); trying next provider",
                     provider.name,
-                    type(exc).__name__,
+                    describe_error(exc),
                 )
 
         if self.allow_extractive_fallback:

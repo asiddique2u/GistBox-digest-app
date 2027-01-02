@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from ..schemas.chat import ChatPassage, ChatTurn
+from ..services.error_details import describe_error
 from ..services.served_by import record_provider
 from .digest_providers import AnswerStreamer, build_digest_providers
 
@@ -129,7 +130,7 @@ class ChatAgent:
                 logger.warning(
                     "Chat provider %s failed (%s); trying next provider",
                     provider.name,
-                    type(exc).__name__,
+                    describe_error(exc),
                 )
                 continue
             logger.info("Streaming chat answer with %s provider", provider.name)

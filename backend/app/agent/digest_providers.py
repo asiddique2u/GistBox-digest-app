@@ -1,10 +1,18 @@
 import logging
 import os
+import time
 from collections.abc import Iterator, Sequence
 from typing import Protocol
 
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
+from ..services.error_details import describe_error
 from .digest_models import (
     MAX_DIGEST_CONTENT_CHARS,
     DigestDetailLevel,
@@ -47,6 +55,8 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
 PROVIDER_NAMES = frozenset(DEFAULT_PROVIDER_ORDER)
 REQUEST_TIMEOUT_SECONDS = 30
+OPENROUTER_RETRIES = 1
+RETRY_DELAY_SECONDS = 1.5
 DETAIL_GUIDANCE: dict[DigestDetailLevel, str] = {
     "short": "Prioritize the essential takeaways while retaining the details needed to understand them.",
     "medium": "Cover the main points and the important context and supporting details.",
@@ -109,15 +119,44 @@ class OpenAIDigestProvider:
     name = "openai"
 
     def __init__(
-        self, api_key: str, model: str, base_url: str | None = None
+        self,
+        api_key: str,
+        model: str,
+        base_url: str | None = None,
+        retries: int = 0,
     ) -> None:
         self.model = model
+        self.retries = retries
         self.client = OpenAI(
             api_key=api_key,
             base_url=base_url,
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=0,
         )
+
+    def _create(self, **request):
+        """Sends the request, trying again after a quick failure.
+
+        Rate limits, server errors and dropped connections are retried. A
+        timeout is not: it already took the whole time limit, and waiting
+        again could outlast the app's own limit.
+        """
+        attempt = 0
+        while True:
+            try:
+                return self.client.chat.completions.create(**request)
+            except APITimeoutError:
+                raise
+            except (RateLimitError, InternalServerError, APIConnectionError) as exc:
+                if attempt >= self.retries:
+                    raise
+                attempt += 1
+                logger.warning(
+                    "%s failed (%s); trying it again",
+                    self.name,
+                    describe_error(exc),
+                )
+                time.sleep(RETRY_DELAY_SECONDS)
 
     def generate_digest(
         self,
@@ -126,7 +165,7 @@ class OpenAIDigestProvider:
         article_type: str,
         detail_level: DigestDetailLevel = "detailed",
     ) -> DigestOutput:
-        response = self.client.chat.completions.create(
+        response = self._create(
             model=self.model,
             messages=[
                 {"role": "system", "content": PROMPT},
@@ -145,7 +184,7 @@ class OpenAIDigestProvider:
     def stream_text(
         self, system: str, messages: Sequence[dict[str, str]]
     ) -> Iterator[str]:
-        stream = self.client.chat.completions.create(
+        stream = self._create(
             model=self.model,
             messages=[{"role": "system", "content": system}, *messages],
             temperature=0.2,
@@ -167,6 +206,10 @@ class OpenRouterDigestProvider(OpenAIDigestProvider):
             api_key=api_key,
             model=model,
             base_url="https://openrouter.ai/api/v1",
+            # One retry after a rate limit, server error or dropped
+            # connection, so a brief OpenRouter hiccup does not hand the
+            # answer to the next provider.
+            retries=OPENROUTER_RETRIES,
         )
 
 
@@ -175,6 +218,7 @@ class OllamaDigestProvider(OpenAIDigestProvider):
 
     def __init__(self, model: str, base_url: str) -> None:
         self.model = model
+        self.retries = 0
         self.client = OpenAI(
             api_key=os.getenv("OLLAMA_API_KEY", "ollama"),
             base_url=base_url,

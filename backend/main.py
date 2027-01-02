@@ -50,6 +50,7 @@ from app.services.pdf_digest import (
     UnsupportedPDFError,
     process_pdf_digest,
 )
+from app.services.error_details import describe_error
 from app.services.rate_limit import Limiter, make_limiter
 from app.services.served_by import (
     PROVIDER_HEADER,
@@ -349,7 +350,7 @@ def _chat_events(pieces: Iterator[str]) -> Iterator[bytes]:
         for piece in pieces:
             yield _ndjson({"type": "delta", "text": piece})
     except Exception as exc:
-        logger.warning("Chat answer stopped early (%s)", type(exc).__name__)
+        logger.warning("Chat answer stopped early (%s)", describe_error(exc))
         yield _ndjson(
             {"type": "error", "detail": "The answer was cut off. Try again."}
         )
